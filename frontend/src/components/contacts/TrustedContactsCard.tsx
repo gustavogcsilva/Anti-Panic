@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   MessageCircle,
   MessageSquareText,
   PhoneCall,
@@ -8,24 +9,16 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { TrustedContact } from '../../types';
+import {
+  buildWhatsAppDirectUrl,
+  normalizeBrazilianPhoneForWhatsApp,
+} from '../../utils/phoneWhatsApp';
 
 const DEFAULT_SUPPORT_MESSAGE =
   'Oi, estou passando por um momento de ansiedade agora. Você pode conversar comigo ou me ligar um minutinho?';
 
-function normalizePhoneDigits(raw: string): string {
-  return raw.replace(/\D/g, '');
-}
-
-function buildWhatsAppHref(phone: string, message: string): string {
-  const digits = normalizePhoneDigits(phone);
-  // Adiciona DDI 55 automaticamente para números brasileiros de 10 ou 11 dígitos
-  const waDigits =
-    digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
-  return `https://wa.me/${waDigits}?text=${encodeURIComponent(message)}`;
-}
-
 function buildSmsHref(phone: string, message: string): string {
-  const digits = normalizePhoneDigits(phone);
+  const digits = phone.replace(/[^\d+]/g, '');
   return `sms:${digits}?body=${encodeURIComponent(message)}`;
 }
 
@@ -42,6 +35,7 @@ export function TrustedContactsCard({
 }: TrustedContactsCardProps) {
   const [customMessages, setCustomMessages] = useState<Record<string, string>>({});
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [waErrorById, setWaErrorById] = useState<Record<string, string>>({});
 
   const isCrisis = variant === 'crisis';
 
@@ -79,7 +73,8 @@ export function TrustedContactsCard({
           }`}
         >
           Nenhum contato de confiança cadastrado ainda. Adicione familiares ou amigos em
-          Preferências para acionar Ligação, SMS ou WhatsApp com 1 toque.
+          Preferências (ou sincronize da agenda do celular) para acionar Ligação, SMS ou
+          WhatsApp direto com 1 toque.
         </p>
       </div>
     );
@@ -120,6 +115,9 @@ export function TrustedContactsCard({
             DEFAULT_SUPPORT_MESSAGE;
           const isEditing = editingMsgId === contact.id;
           const telDigits = contact.telefone.replace(/[^\d+]/g, '');
+          const phoneInfo = normalizeBrazilianPhoneForWhatsApp(contact.telefone);
+          const waResult = buildWhatsAppDirectUrl(contact.telefone, effectiveMessage);
+          const inlineWaError = waErrorById[contact.id];
 
           return (
             <div
@@ -151,7 +149,7 @@ export function TrustedContactsCard({
                       isCrisis ? 'text-calm-100/80' : 'text-slate-500'
                     }`}
                   >
-                    {contact.telefone}
+                    {phoneInfo.display || contact.telefone}
                   </p>
                 </div>
 
@@ -215,20 +213,57 @@ export function TrustedContactsCard({
                   <span>SMS</span>
                 </a>
 
-                <a
-                  href={buildWhatsAppHref(contact.telefone, effectiveMessage)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
-                    isCrisis
-                      ? 'bg-emerald-500/30 text-emerald-50 hover:bg-emerald-500/45'
-                      : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                {waResult.url ? (
+                  <a
+                    href={waResult.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                      isCrisis
+                        ? 'bg-emerald-500/30 text-emerald-50 hover:bg-emerald-500/45'
+                        : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>WhatsApp</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setWaErrorById((prev) => ({
+                        ...prev,
+                        [contact.id]:
+                          waResult.error ||
+                          'Número incompleto para WhatsApp. Edite o contato em Preferências informando o DDD.',
+                      }))
+                    }
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                      isCrisis
+                        ? 'bg-amber-500/30 text-amber-100 hover:bg-amber-500/45'
+                        : 'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    }`}
+                  >
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>WhatsApp</span>
+                  </button>
+                )}
+              </div>
+
+              {(inlineWaError || !phoneInfo.isValid) && (
+                <p
+                  role="alert"
+                  className={`mt-2 flex items-start gap-1.5 text-[11px] leading-snug ${
+                    isCrisis ? 'text-amber-200' : 'text-amber-700'
                   }`}
                 >
-                  <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>WhatsApp</span>
-                </a>
-              </div>
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {inlineWaError ||
+                      `${phoneInfo.error} Edite o número em Preferências para abrir o WhatsApp direto.`}
+                  </span>
+                </p>
+              )}
             </div>
           );
         })}

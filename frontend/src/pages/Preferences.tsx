@@ -1,5 +1,6 @@
 import {
   Check,
+  ContactRound,
   Music2,
   Pencil,
   Phone,
@@ -19,6 +20,11 @@ import { useAuth } from '../contexts/AuthContext';
 import { ApiError, api } from '../services/api';
 import { prefetchOfflineTracks } from '../services/audioCache';
 import type { TrustedContact } from '../types';
+import {
+  formatBrazilianPhoneInput,
+  normalizeBrazilianPhoneForWhatsApp,
+  pickContactFromDevice,
+} from '../utils/phoneWhatsApp';
 
 const SUGGESTED_GENRES = [
   { id: 'acoustic', label: 'Acústico' },
@@ -85,6 +91,8 @@ export function Preferences() {
   const [draftContactParentesco, setDraftContactParentesco] = useState('');
   const [draftContactMensagem, setDraftContactMensagem] = useState(DEFAULT_WA_MESSAGE);
   const [contactFormError, setContactFormError] = useState<string | null>(null);
+  const [contactSyncNotice, setContactSyncNotice] = useState<string | null>(null);
+  const [isSyncingAgenda, setIsSyncingAgenda] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,27 +166,65 @@ export function Preferences() {
     setDraftContactParentesco('');
     setDraftContactMensagem(DEFAULT_WA_MESSAGE);
     setContactFormError(null);
+    setContactSyncNotice(null);
+  };
+
+  const handleSyncFromAgenda = async () => {
+    if (isSyncingAgenda) return;
+    setIsSyncingAgenda(true);
+    setContactFormError(null);
+    setContactSyncNotice(null);
+
+    try {
+      const result = await pickContactFromDevice();
+      if (result.status === 'selected') {
+        if (result.nome) {
+          setDraftContactNome(result.nome);
+        }
+        setDraftContactTelefone(result.telefoneDisplay);
+        if (result.isValid) {
+          setContactSyncNotice(
+            `Contato importado da agenda e normalizado para WhatsApp (+${result.telefoneNormalized}). Clique em "${
+              draftContactId ? 'Atualizar contato' : 'Adicionar contato'
+            }" para confirmar.`
+          );
+        } else {
+          setContactFormError(
+            result.warning ||
+              'Número importado está incompleto. Confira o DDD antes de adicionar.'
+          );
+        }
+      } else if (result.status === 'unsupported') {
+        setContactSyncNotice(result.message);
+      } else if (result.status === 'error') {
+        setContactFormError(result.message);
+      }
+    } finally {
+      setIsSyncingAgenda(false);
+    }
   };
 
   const handleSaveDraftContact = () => {
     setContactFormError(null);
+    setContactSyncNotice(null);
     const nome = draftContactNome.trim();
-    const telefone = draftContactTelefone.trim();
-    const digits = telefone.replace(/\D/g, '');
+    const phoneCheck = normalizeBrazilianPhoneForWhatsApp(draftContactTelefone);
 
     if (!nome) {
       setContactFormError('Informe o nome da pessoa de confiança.');
       return;
     }
-    if (digits.length < 8) {
-      setContactFormError('Informe um número de telefone válido com DDD.');
+    if (!phoneCheck.isValid) {
+      setContactFormError(
+        phoneCheck.error || 'Informe um número de telefone válido com DDD.'
+      );
       return;
     }
 
     const newEntry: TrustedContact = {
       id: draftContactId || `contact-${Date.now()}`,
       nome,
-      telefone,
+      telefone: phoneCheck.normalized,
       parentesco: draftContactParentesco.trim() || undefined,
       mensagemWhatsapp: draftContactMensagem.trim() || undefined,
     };
@@ -199,12 +245,14 @@ export function Preferences() {
   };
 
   const handleEditContact = (contact: TrustedContact) => {
+    const formatted = normalizeBrazilianPhoneForWhatsApp(contact.telefone);
     setDraftContactId(contact.id);
     setDraftContactNome(contact.nome);
-    setDraftContactTelefone(contact.telefone);
+    setDraftContactTelefone(formatted.display || contact.telefone);
     setDraftContactParentesco(contact.parentesco ?? '');
     setDraftContactMensagem(contact.mensagemWhatsapp ?? DEFAULT_WA_MESSAGE);
     setContactFormError(null);
+    setContactSyncNotice(null);
   };
 
   const handleRemoveContact = (id: string) => {
@@ -234,20 +282,25 @@ export function Preferences() {
 
     // Se o usuário digitou um contato no formulário mas esqueceu de clicar em "Adicionar contato", inclui automaticamente
     let finalContacts = [...contatosConfianca];
-    if (
-      draftContactNome.trim() &&
-      draftContactTelefone.replace(/\D/g, '').length >= 8
-    ) {
-      const autoEntry: TrustedContact = {
-        id: draftContactId || `contact-${Date.now()}`,
-        nome: draftContactNome.trim(),
-        telefone: draftContactTelefone.trim(),
-        parentesco: draftContactParentesco.trim() || undefined,
-        mensagemWhatsapp: draftContactMensagem.trim() || undefined,
-      };
-      finalContacts = draftContactId
-        ? finalContacts.map((c) => (c.id === draftContactId ? autoEntry : c))
-        : [...finalContacts, autoEntry];
+    if (draftContactNome.trim() || draftContactTelefone.trim()) {
+      const phoneCheck = normalizeBrazilianPhoneForWhatsApp(draftContactTelefone);
+      if (draftContactNome.trim() && phoneCheck.isValid) {
+        const autoEntry: TrustedContact = {
+          id: draftContactId || `contact-${Date.now()}`,
+          nome: draftContactNome.trim(),
+          telefone: phoneCheck.normalized,
+          parentesco: draftContactParentesco.trim() || undefined,
+          mensagemWhatsapp: draftContactMensagem.trim() || undefined,
+        };
+        finalContacts = draftContactId
+          ? finalContacts.map((c) => (c.id === draftContactId ? autoEntry : c))
+          : [...finalContacts, autoEntry];
+      } else if (draftContactTelefone.trim() && !phoneCheck.isValid) {
+        setContactFormError(
+          phoneCheck.error || 'Complete o número de telefone com DDD antes de salvar.'
+        );
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -528,6 +581,30 @@ export function Preferences() {
 
             {/* Formulário de inclusão / edição */}
             <div className="mt-4 space-y-3 rounded-2xl border border-calm-100 bg-calm-50/50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-calm-800">
+                  {draftContactId ? 'Editando contato' : 'Novo contato de confiança'}
+                </span>
+                <button
+                  type="button"
+                  disabled={isSyncingAgenda}
+                  onClick={() => void handleSyncFromAgenda()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-calm-300 bg-white px-3 py-1.5 text-xs font-semibold text-calm-800 shadow-xs transition hover:bg-calm-50 disabled:opacity-50"
+                >
+                  <ContactRound className="h-3.5 w-3.5 text-calm-600" />
+                  {isSyncingAgenda ? 'Abrindo agenda...' : 'Sincronizar com a agenda'}
+                </button>
+              </div>
+
+              {contactSyncNotice && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-calm-200 bg-white px-3 py-2 text-xs leading-relaxed text-calm-800"
+                >
+                  {contactSyncNotice}
+                </div>
+              )}
+
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <div className="relative">
                   <UserRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -545,10 +622,13 @@ export function Preferences() {
                   <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type="tel"
-                    maxLength={32}
+                    maxLength={20}
                     value={draftContactTelefone}
-                    onChange={(e) => setDraftContactTelefone(e.target.value)}
-                    placeholder="Telefone com DDD (ex: 11999998888)"
+                    onChange={(e) => {
+                      setContactFormError(null);
+                      setDraftContactTelefone(formatBrazilianPhoneInput(e.target.value));
+                    }}
+                    placeholder="DDD + número (ex: (81) 98463-0516)"
                     className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 outline-none focus:border-calm-500"
                   />
                 </div>
@@ -622,7 +702,10 @@ export function Preferences() {
                           </span>
                         )}
                       </p>
-                      <p className="text-xs text-slate-500">{contact.telefone}</p>
+                      <p className="text-xs text-slate-500">
+                        {normalizeBrazilianPhoneForWhatsApp(contact.telefone).display ||
+                          contact.telefone}
+                      </p>
                     </div>
                     <div className="flex items-center gap-1">
                       <button

@@ -166,7 +166,14 @@ export function FriendChatPanel({
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     window.requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior });
+      const container = messagesContainerRef.current;
+      if (container) {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior,
+        });
+      }
+      messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' });
       setShowScrollToBottom(false);
     });
   }, []);
@@ -176,7 +183,7 @@ export function FriendChatPanel({
     if (!container) return;
     const distanceFromBottom =
       container.scrollHeight - container.scrollTop - container.clientHeight;
-    setShowScrollToBottom(distanceFromBottom > 140);
+    setShowScrollToBottom(distanceFromBottom > 90);
   }, []);
 
   // Resultados da busca por palavra-chave
@@ -724,7 +731,7 @@ export function FriendChatPanel({
   }, [messages]);
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-3xl border border-calm-100 bg-white shadow-2xl">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-3xl border border-calm-100 bg-white shadow-2xl">
       {/* Cabeçalho do Amigo */}
       <header className="border-b border-calm-100 bg-gradient-to-r from-calm-700 to-calm-600 px-4 py-3 text-white">
         <div className="flex items-center justify-between gap-2">
