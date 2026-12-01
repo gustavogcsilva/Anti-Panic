@@ -63,14 +63,6 @@ export const PREFIX_META: Record<EmotionalPrefix, PrefixMeta> = {
   },
 };
 
-export interface DayExcerpt {
-  id: string;
-  time: string;
-  dateTime: string;
-  text: string;
-  isCrisis: boolean;
-}
-
 export interface DayEmotionalSummary {
   isoDate: string; // YYYY-MM-DD
   displayDate: string; // DD/MM/AAAA
@@ -85,7 +77,6 @@ export interface DayEmotionalSummary {
   totalMessages: number;
   userMessageCount: number;
   crisisCount: number;
-  excerpts: DayExcerpt[];
 }
 
 export interface EmotionalInsightsResult {
@@ -381,21 +372,6 @@ export function analyzeEmotionalInsights(
         })
       : '--:--';
 
-    const excerpts: DayExcerpt[] = userMessages.slice(-6).map((m) => {
-      const dt = new Date(m.criadoEm);
-      const time = dt.toLocaleTimeString('pt-BR', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-      return {
-        id: m.id,
-        time,
-        dateTime: `${displayDate} às ${time}`,
-        text: m.conteudoTexto,
-        isCrisis: m.criseRelacionada,
-      };
-    });
-
     daysByIso[isoDate] = {
       isoDate,
       displayDate,
@@ -410,7 +386,6 @@ export function analyzeEmotionalInsights(
       totalMessages: dayMessages.length,
       userMessageCount: userMessages.length,
       crisisCount,
-      excerpts,
     };
   }
 

@@ -11,7 +11,6 @@ import { useMemo, useState } from 'react';
 import {
   analyzeEmotionalInsights,
   PREFIX_META,
-  type DayEmotionalSummary,
   type EmotionalPrefix,
 } from '../../services/emotionalInsights';
 import type { ChatMessage } from '../../types';
@@ -54,12 +53,8 @@ export function EmotionalInsightsPanel({
 
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth()); // 0..11
-  const [selectedIsoDate, setSelectedIsoDate] = useState<string>(todayIso);
 
   const insights = useMemo(() => analyzeEmotionalInsights(messages), [messages]);
-
-  const selectedDay: DayEmotionalSummary | null =
-    insights.daysByIso[selectedIsoDate] ?? null;
 
   const calendarCells = useMemo(() => {
     const firstDayOfMonth = new Date(viewYear, viewMonth, 1);
@@ -95,22 +90,6 @@ export function EmotionalInsightsPanel({
     } else {
       setViewMonth((m) => m + 1);
     }
-  };
-
-  const jumpToPeakDay = (peak: DayEmotionalSummary) => {
-    const [yStr, mStr] = peak.isoDate.split('-');
-    const y = Number(yStr);
-    const m = Number(mStr) - 1;
-    if (!Number.isNaN(y) && !Number.isNaN(m)) {
-      setViewYear(y);
-      setViewMonth(m);
-    }
-    setSelectedIsoDate(peak.isoDate);
-  };
-
-  const formatSelectedHeader = (iso: string) => {
-    const [y, m, d] = iso.split('-');
-    return `${d}/${m}/${y}`;
   };
 
   const legendOrder: EmotionalPrefix[] = [
@@ -194,13 +173,6 @@ export function EmotionalInsightsPanel({
                         <Clock className="h-3 w-3" />
                         {peak.peakTime}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => jumpToPeakDay(peak)}
-                        className="rounded-lg bg-white px-2 py-0.5 text-[11px] font-semibold text-calm-700 shadow-xs hover:bg-calm-50"
-                      >
-                        Ver dia
-                      </button>
                     </div>
                   </div>
 
@@ -253,7 +225,7 @@ export function EmotionalInsightsPanel({
                 Mini Calendário Emocional
               </h2>
               <p className="text-[11px] text-slate-500">
-                Toque em um dia para ver data, hora e registros
+                Visão mensal dos dias com prefixos emocionais
               </p>
             </div>
           </div>
@@ -301,21 +273,16 @@ export function EmotionalInsightsPanel({
             }
 
             const summary = insights.daysByIso[cell.isoDate];
-            const isSelected = selectedIsoDate === cell.isoDate;
             const isToday = cell.isoDate === todayIso;
             const primaryMeta = summary ? PREFIX_META[summary.primaryPrefix] : null;
 
             return (
-              <button
+              <div
                 key={cell.isoDate}
-                type="button"
-                onClick={() => setSelectedIsoDate(cell.isoDate!)}
-                className={`flex h-12 flex-col items-center justify-between rounded-xl border p-1 transition ${
-                  isSelected
-                    ? 'border-calm-600 bg-calm-50 ring-2 ring-calm-300'
-                    : summary
-                      ? 'border-slate-200 bg-white hover:border-calm-300 hover:bg-calm-50/40'
-                      : 'border-transparent bg-slate-50/60 text-slate-500 hover:bg-slate-100/70'
+                className={`flex h-12 flex-col items-center justify-between rounded-xl border p-1 ${
+                  summary
+                    ? 'border-slate-200 bg-white'
+                    : 'border-transparent bg-slate-50/60 text-slate-500'
                 }`}
               >
                 <span
@@ -337,7 +304,7 @@ export function EmotionalInsightsPanel({
                 ) : (
                   <span className="h-3" />
                 )}
-              </button>
+              </div>
             );
           })}
         </div>
@@ -356,53 +323,6 @@ export function EmotionalInsightsPanel({
               </span>
             );
           })}
-        </div>
-
-        {/* Detalhes do Dia Selecionado */}
-        <div className="mt-4 rounded-2xl border border-calm-100 bg-calm-50/40 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-bold text-slate-800">
-              Detalhes de {formatSelectedHeader(selectedIsoDate)}
-            </h3>
-            {selectedDay && (
-              <span className="text-[11px] font-semibold text-calm-800">
-                {selectedDay.intensityLabel} ({selectedDay.intensityScore}%)
-              </span>
-            )}
-          </div>
-
-          {!selectedDay ? (
-            <p className="mt-2 text-xs text-slate-500">
-              Nenhum registro emocional encontrado nesta data. Selecione um dia com prefixo no
-              calendário acima para visualizar os detalhes.
-            </p>
-          ) : (
-            <div className="mt-2.5 space-y-2.5">
-              <div className="flex flex-wrap gap-1">
-                {selectedDay.prefixes.map((prefix) => (
-                  <span
-                    key={prefix}
-                    className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${PREFIX_META[prefix].badgeClass}`}
-                  >
-                    {PREFIX_META[prefix].label} — {PREFIX_META[prefix].description}
-                  </span>
-                ))}
-              </div>
-
-              {selectedDay.possibleCauses.length > 0 && (
-                <div className="rounded-xl border border-slate-100 bg-white p-2.5 text-xs text-slate-600">
-                  <p className="font-semibold text-slate-700">
-                    Possíveis causas identificadas:
-                  </p>
-                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
-                    {selectedDay.possibleCauses.map((cause) => (
-                      <li key={cause}>{cause}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </section>
