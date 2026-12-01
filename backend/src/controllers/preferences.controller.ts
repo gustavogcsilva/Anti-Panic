@@ -6,6 +6,14 @@ import { AppError } from '../utils/appError';
 
 const preferencesService = new PreferencesService(prisma);
 
+const trustedContactSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  nome: z.string().trim().min(1, 'Informe o nome do contato.').max(120),
+  telefone: z.string().trim().min(8, 'Informe um telefone válido com DDD.').max(32),
+  parentesco: z.string().trim().max(60).optional(),
+  mensagemWhatsapp: z.string().trim().max(300).optional(),
+});
+
 const upsertPreferencesSchema = z.object({
   nomeAmigo: z.string().trim().min(2, 'O nome do amigo deve ter pelo menos 2 caracteres.').max(60).optional(),
   temaNoturno: z.boolean().optional(),
@@ -14,6 +22,7 @@ const upsertPreferencesSchema = z.object({
   modoAleatorio: z.boolean().default(false),
   contatoEmergenciaNome: z.string().trim().max(120).nullable().optional(),
   contatoEmergenciaTelefone: z.string().trim().max(32).nullable().optional(),
+  contatosConfianca: z.array(trustedContactSchema).max(15).optional(),
 });
 
 const updateFriendNameSchema = z.object({

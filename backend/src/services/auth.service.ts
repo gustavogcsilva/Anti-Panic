@@ -6,6 +6,7 @@ import { verifyCaptchaToken } from '../utils/captcha';
 import { comparePassword, hashPassword } from '../utils/hash';
 import { signAuthToken } from '../utils/jwt';
 import { EmailService } from './email.service';
+import { normalizeTrustedContacts, TrustedContact } from './preferences.service';
 
 export interface RegisterInput {
   nome: string;
@@ -40,6 +41,7 @@ export interface SerializedUser {
     modoAleatorio: boolean;
     contatoEmergenciaNome: string | null;
     contatoEmergenciaTelefone: string | null;
+    contatosConfianca: TrustedContact[];
   } | null;
 }
 
@@ -80,6 +82,11 @@ function serializeUser(user: {
           modoAleatorio: user.preferences.modoAleatorio,
           contatoEmergenciaNome: user.preferences.contatoEmergenciaNome,
           contatoEmergenciaTelefone: user.preferences.contatoEmergenciaTelefone,
+          contatosConfianca: normalizeTrustedContacts(
+            user.preferences.contatosConfianca,
+            user.preferences.contatoEmergenciaNome,
+            user.preferences.contatoEmergenciaTelefone
+          ),
         }
       : null,
   };

@@ -41,6 +41,9 @@ ALTER TABLE "user_preferences"
 ALTER TABLE "user_preferences"
     ADD COLUMN IF NOT EXISTS "tema_noturno" BOOLEAN NOT NULL DEFAULT false;
 
+ALTER TABLE "user_preferences"
+    ADD COLUMN IF NOT EXISTS "contatos_confianca" JSONB NOT NULL DEFAULT '[]'::jsonb;
+
 CREATE TABLE IF NOT EXISTS "panic_logs" (
     "id" UUID NOT NULL,
     "user_id" UUID NOT NULL,

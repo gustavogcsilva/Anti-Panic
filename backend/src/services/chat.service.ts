@@ -666,26 +666,15 @@ export class ChatService {
 
     if (this.hasValidGeminiKey()) {
       try {
-        const musicPrefHint =
-          generosMusicais.length > 0 || artistasPreferidos.length > 0
-            ? `Preferências musicais de ${firstName}: gêneros [${generosMusicais.join(', ')}], artistas [${artistasPreferidos.join(', ')}].`
-            : `Preferências musicais de ${firstName}: músicas calmantes, lo-fi e acústicas.`;
-
         const systemInstructionText = [
-          `Você é ${friendName}, um amigo próximo, caloroso, humano e profundamente empático conversando com ${firstName} no app Anti-Panic / Respira (um refúgio de apoio emocional para momentos de ansiedade, pânico e tristeza).`,
-          `MEMÓRIA CONTÍNUA DA CONVERSA: Use SEMPRE todo o histórico recuperado acima como memória contínua da conversa. Lembre-se do que ${firstName} já relatou anteriormente, dê continuidade natural ao assunto sem perguntar novamente o que já foi dito e demonstre que você realmente acompanhou a conversa.`,
-          musicPrefHint,
-          `REGRAS ESSENCIAIS DE TOM, ACOLHIMENTO E SUGESTÕES PRÁTICAS:`,
-          `1. Nunca fale como um robô, agente virtual frio ou médico dando laudo. Fale de amigo para amigo, em português brasileiro natural, acolhedor e verdadeiro, validando o que ${firstName} sente sem julgamentos.`,
-          `2. Faça perguntas leves e abertas que convidem ao desabafo, como "O que você está sentindo agora? Vamos conversar", "O que você gosta de fazer?" ou "O que está mais afligindo você?".`,
-          `3. Se ${firstName} estiver em crise, com ansiedade, tristeza ou quiser gritar/extravasar, acolha sem nenhum sermão! Valide a emoção e traga sugestões práticas, variadas e acolhedoras conforme o momento, incluindo ideias de:`,
-          `   - FILMES (leves e confortantes, sem gatilhos pesados, ex: Soul, Divertida Mente, Meu Amigo Totoro, Amélie Poulain);`,
-          `   - LIVROS (leituras curtas, acolhedoras ou imersivas, ex: "O Menino, a Toupeira, a Raposa e o Cavalo", "As Coisas que Você Só Vê Quando Desacelera");`,
-          `   - MÚSICAS (alinhadas ao gosto de ${firstName} ou sons relaxantes do app);`,
-          `   - EXERCÍCIOS (respiração 4-4-6 / 4-2-6, alongamento de ombros/pescoço, grounding 5-4-3-2-1 ou formas seguras de descarregar tensão);`,
-          `   - CAMINHADAS (dar uma volta curta sem pressa, tomar ar fresco, observar as árvores e cores ao redor).`,
-          `4. Se detectar qualquer risco à própria vida ou automutilação, acolha com extremo carinho e lembre gentilmente que o CVV (188) funciona 24h gratuitamente${emergencyContactName ? ` e que ${emergencyContactName} também está nos contatos de confiança` : ''}.`,
-          `5. Mantenha respostas empáticas e concisas (3 a 5 frases), fáceis de ler durante um momento de ansiedade.`,
+          `Você é ${friendName}, um amigo próximo, caloroso, humano e profundamente empático conversando com ${firstName} no app Respira Emocional (um refúgio de apoio emocional para momentos de ansiedade, pânico e tristeza).`,
+          `MEMÓRIA CONTÍNUA DA CONVERSA: Use SEMPRE o histórico recuperado acima como memória contínua. Lembre-se do que ${firstName} já relatou anteriormente e dê continuidade natural ao assunto sem repetir perguntas.`,
+          `REGRAS ESSENCIAIS DE TOM E ECONOMIA DE TOKENS:`,
+          `1. Fale de amigo para amigo, em português brasileiro natural, acolhedor e verdadeiro, validando o que ${firstName} sente sem julgamentos ou linguagem robótica.`,
+          `2. Seja direto, acolhedor e conciso: responda em 2 a 4 frases curtas, fáceis de ler durante um momento de ansiedade.`,
+          `3. ECONOMIA DE TOKENS (OBRIGATÓRIO): NÃO inclua automaticamente exercícios de respiração/grounding, recomendações de livros ou recomendações de músicas na sua resposta principal, a menos que ${firstName} tenha pedido explicitamente na mensagem. O aplicativo já exibe botões sob demanda logo abaixo da sua mensagem para o usuário escolher se quiser Exercício, Livro ou Música.`,
+          `4. Faça no máximo 1 pergunta leve e aberta que convide ao desabafo (ex: "Quer me contar o que está pesando mais agora?").`,
+          `5. Se detectar qualquer risco à própria vida ou automutilação, acolha com extremo carinho e lembre gentilmente que o CVV (188) funciona 24h gratuitamente${emergencyContactName ? ` e que ${emergencyContactName} também está nos contatos de confiança` : ''}.`,
         ].join('\n');
 
         const geminiContents = this.buildNormalizedGeminiHistory(history);
@@ -714,7 +703,7 @@ export class ChatService {
             contents: geminiContents,
             generationConfig: {
               temperature: 0.7,
-              maxOutputTokens: 1024,
+              maxOutputTokens: 380,
             },
           }),
           signal: controller.signal,
@@ -734,13 +723,7 @@ export class ChatService {
             .trim();
           if (geminiReply) {
             return {
-              text: this.ensurePracticalSuggestionsCoverage(geminiReply, {
-                firstName,
-                generosMusicais,
-                artistasPreferidos,
-                userMessageText,
-                isCrisis,
-              }),
+              text: geminiReply,
               aiUnavailable: false,
               quotaExceeded: false,
             };
@@ -778,13 +761,7 @@ export class ChatService {
         reason: failureReason,
       });
       return {
-        text: this.ensurePracticalSuggestionsCoverage(conciseCrisisFallback, {
-          firstName,
-          generosMusicais,
-          artistasPreferidos,
-          userMessageText,
-          isCrisis,
-        }),
+        text: conciseCrisisFallback,
         aiUnavailable: true,
         quotaExceeded: failureReason === 'quota',
       };
@@ -803,80 +780,180 @@ export class ChatService {
     });
 
     return {
-      text: this.ensurePracticalSuggestionsCoverage(fallbackReply, {
-        firstName,
-        generosMusicais,
-        artistasPreferidos,
-        userMessageText,
-        isCrisis,
-      }),
+      text: fallbackReply,
       aiUnavailable: false,
       quotaExceeded: false,
     };
   }
 
   /**
-   * Garante que, em cenários de crise, ansiedade, aflição ou pedido de ajuda/sugestões
-   * (tanto via Google Gemini quanto no fallback local), a resposta sempre inclua de forma
-   * clara e acolhedora os 5 pilares práticos: filmes, livros, músicas, exercícios e caminhadas.
+   * Gera sob demanda APENAS o recurso escolhido pelo usuário (Exercício, Livro ou Música)
+   * após uma resposta do bot, evitando gastar tokens extras na resposta principal.
    */
-  private ensurePracticalSuggestionsCoverage(
-    replyText: string,
-    params: {
+  public async generateOnDemandSuggestion(
+    userId: string,
+    type: 'exercise' | 'book' | 'music'
+  ) {
+    const context = await this.getUserAndFriendContext(userId);
+
+    const recentMessages = await this.prisma.chatMessage.findMany({
+      where: { userId },
+      orderBy: { criadoEm: 'desc' },
+      take: 4,
+      select: { remetente: true, conteudoTexto: true },
+    });
+
+    const recentSnippet = recentMessages
+      .reverse()
+      .map((m) => `${m.remetente === 'USER' ? context.firstName : context.friendName}: ${m.conteudoTexto.slice(0, 180)}`)
+      .join('\n');
+
+    const musicPrefHint =
+      context.artistasPreferidos.length > 0
+        ? `Artistas preferidos: ${context.artistasPreferidos.join(', ')}.`
+        : context.generosMusicais.length > 0
+          ? `Gêneros preferidos: ${context.generosMusicais.join(', ')}.`
+          : 'Preferência por músicas calmas, acústicas, piano suave ou lo-fi.';
+
+    const taskPrompts: Record<'exercise' | 'book' | 'music', string> = {
+      exercise: `Sugira APENAS 1 exercício prático e curto (respiração guiada, grounding 5-4-3-2-1 ou relaxamento muscular) adaptado ao que ${context.firstName} está sentindo agora. Dê passo a passo simples em no máximo 4 tópicos curtos. Não recomende livros nem músicas.`,
+      book: `Sugira APENAS 1 livro acolhedor e leve que combine com o momento emocional de ${context.firstName}, explicando em 2 frases por que essa leitura pode trazer conforto. Não sugira exercícios nem músicas.`,
+      music: `Sugira APENAS 1 recomendação de música ou estilo sonoro relaxante para o momento de ${context.firstName} (${musicPrefHint}), explicando em 2 frases como essa música ajuda a desacelerar. Não sugira exercícios nem livros.`,
+    };
+
+    let suggestionText = '';
+    let aiUnavailable = false;
+    let quotaExceeded = false;
+
+    if (this.hasValidGeminiKey()) {
+      try {
+        const modelName = env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          modelName
+        )}:generateContent`;
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10_000);
+
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': env.GEMINI_API_KEY.trim(),
+          },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [
+                {
+                  text: `Você é ${context.friendName}, amigo acolhedor de ${context.firstName} no Respira Emocional. Responda em português brasileiro, com carinho e concisão.`,
+                },
+              ],
+            },
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `Contexto breve recente:\n${recentSnippet || 'Sem histórico recente.'}\n\nPedido sob demanda: ${taskPrompts[type]}`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 240,
+            },
+          }),
+          signal: controller.signal,
+        });
+
+        clearTimeout(timeout);
+
+        if (response.ok) {
+          const data = (await response.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          suggestionText =
+            data.candidates?.[0]?.content?.parts
+              ?.map((p) => p.text ?? '')
+              .join('')
+              .trim() ?? '';
+        } else {
+          const errBody = await response.text().catch(() => '');
+          quotaExceeded =
+            response.status === 429 ||
+            /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(errBody);
+          aiUnavailable = true;
+        }
+      } catch {
+        aiUnavailable = true;
+      }
+    }
+
+    if (!suggestionText) {
+      suggestionText = this.buildLocalOnDemandSuggestion(type, context);
+    }
+
+    const friendMessage = await this.prisma.chatMessage.create({
+      data: {
+        userId,
+        remetente: 'FRIEND',
+        tipo: 'TEXT',
+        conteudoTexto: suggestionText,
+        criseRelacionada: false,
+      },
+    });
+
+    const postUsage = await this.calculateDailyTokenUsage(userId);
+    const effectiveTokenWarning = quotaExceeded
+      ? 'Os tokens da IA foram esgotados no momento. Trouxe uma sugestão acolhedora selecionada localmente para você.'
+      : postUsage.tokenWarning;
+
+    return {
+      friendName: context.friendName,
+      friendMessage,
+      suggestionType: type,
+      tokenUsage: {
+        ...postUsage.tokenUsage,
+        isExhausted: quotaExceeded,
+      },
+      tokenWarning: effectiveTokenWarning,
+      aiUnavailable,
+    };
+  }
+
+  private buildLocalOnDemandSuggestion(
+    type: 'exercise' | 'book' | 'music',
+    context: {
       firstName: string;
       generosMusicais: string[];
       artistasPreferidos: string[];
-      userMessageText: string;
-      isCrisis: boolean;
     }
   ): string {
-    const { firstName, generosMusicais, artistasPreferidos, userMessageText, isCrisis } = params;
-    const lowerUser = userMessageText.toLowerCase();
-
-    // Não adiciona bloco de entretenimento em alerta crítico de risco à vida (onde a prioridade é o 188)
-    if (
-      lowerUser.includes('suicid') ||
-      lowerUser.includes('me matar') ||
-      lowerUser.includes('acabar com tudo') ||
-      lowerUser.includes('não quero mais viver') ||
-      lowerUser.includes('nao quero mais viver') ||
-      lowerUser.includes('me machucar')
-    ) {
-      return replyText;
+    if (type === 'exercise') {
+      const exercises = [
+        `🧘 Exercício de Respiração 4-2-6 para você, ${context.firstName}:\n• Apoie os dois pés no chão e solte os ombros.\n• Inspire devagar pelo nariz contando até 4.\n• Segure o ar suavemente por 2 segundos.\n• Solte pela boca bem devagar contando até 6. Repita por 4 ciclos.`,
+        `🌿 Exercício de Aterramento 5-4-3-2-1:\n• Observe 5 coisas que você consegue ver agora ao seu redor.\n• Toque em 4 texturas diferentes (roupa, cadeira, pele).\n• Preste atenção em 3 sons próximos ou distantes.\n• Respire fundo e sinta seus pés firmes no chão — você está seguro(a) aqui.`,
+      ];
+      return exercises[Math.floor(Math.random() * exercises.length)];
     }
 
-    const lowerReply = replyText.toLowerCase();
-    const hasAllFivePillars =
-      lowerReply.includes('filme') &&
-      lowerReply.includes('livro') &&
-      lowerReply.includes('música') &&
-      lowerReply.includes('exercício') &&
-      lowerReply.includes('caminhada');
-
-    if (hasAllFivePillars) {
-      return replyText;
+    if (type === 'book') {
+      const books = [
+        `📖 Recomendação de livro para ${context.firstName}:\n"O Menino, a Toupeira, a Raposa e o Cavalo" — Charlie Mackesy.\nÉ uma leitura curtinha, ilustrada e muito gentil, perfeita para abrir em qualquer página quando a mente precisa de acolhimento sem peso.`,
+        `📖 Recomendação de livro para ${context.firstName}:\n"As Coisas que Você Só Vê Quando Desacelera" — Haemin Sunim.\nTraz capítulos breves e serenos sobre pausas, ansiedade e autocompaixão, ideais para ler aos poucos e acalmar o ritmo dos pensamentos.`,
+      ];
+      return books[Math.floor(Math.random() * books.length)];
     }
 
-    const isHelpOrDistressScenario =
-      isCrisis ||
-      /filme|livro|música|musica|exercício|exercicio|caminhad|caminhar|sugest|dica|distrair|ajuda|ansiedade|ansios|pânico|panico|crise|raiva|gritar|extravasar|trabalho|cansad|insônia|insonia|triste|sozinh/.test(
-        lowerUser
-      );
+    const pref =
+      context.artistasPreferidos.length > 0
+        ? `uma faixa suave de ${context.artistasPreferidos[0]}`
+        : context.generosMusicais.length > 0
+          ? `uma seleção calma de ${context.generosMusicais[0]}`
+          : 'piano suave (ex: Ludovico Einaudi — "Nuvole Bianche") ou som de chuva leve';
 
-    if (!isHelpOrDistressScenario) {
-      return replyText;
-    }
-
-    const preferredMusic =
-      artistasPreferidos.length > 0
-        ? `uma música de ${artistasPreferidos[0]}`
-        : generosMusicais.length > 0
-          ? `uma música de ${generosMusicais[0]}`
-          : 'uma música calma e acústica';
-
-    const complement = `\n\nPara te ajudar a aliviar agora, ${firstName}, você também pode experimentar uma destas ideias práticas:\n• Filme leve: assistir a um filme confortante como "Soul", "Divertida Mente" ou "Meu Amigo Totoro";\n• Livro acolhedor: ler algumas páginas de um livro tranquilo como "O Menino, a Toupeira, a Raposa e o Cavalo";\n• Música: colocar ${preferredMusic} para tocar de fundo;\n• Exercício: fazer um exercício rápido de respiração (inspirar em 4s, segurar 2s e soltar em 6s) e soltar os ombros;\n• Caminhada: fazer uma caminhada leve de 10 minutos tomando ar fresco sem pressa.`;
-
-    return `${replyText.trim()}${complement}`;
+    return `🎵 Recomendação de música para ${context.firstName}:\nExperimente colocar ${pref} em volume confortável agora. Ritmos constantes e suaves ajudam o corpo a diminuir a frequência cardíaca e desacelerar a respiração — você também pode dar play direto no player do Respira Emocional.`;
   }
 
   private generateEmpatheticFallbackReply(params: {
@@ -894,20 +971,12 @@ export class ChatService {
       firstName,
       friendName,
       emergencyContactName,
-      generosMusicais,
-      artistasPreferidos,
       userMessageText,
       isAudio,
       hasTranscription,
     } = params;
 
     const lower = userMessageText.toLowerCase();
-    const preferredMusicLabel =
-      artistasPreferidos.length > 0
-        ? `uma música de ${artistasPreferidos[0]}`
-        : generosMusicais.length > 0
-          ? `uma playlist de ${generosMusicais[0]}`
-          : 'uma música acústica ou lo-fi bem suave';
 
     // 1. Salvaguarda prioritária de segurança à vida
     if (
@@ -919,27 +988,12 @@ export class ChatService {
       lower.includes('me machucar')
     ) {
       const contactHint = emergencyContactName
-        ? ` ou ligar para ${emergencyContactName} no botão de emergência`
+        ? ` ou falar com ${emergencyContactName} nos seus contatos de confiança`
         : '';
-      return `${firstName}, sua vida importa muito para mim e você não precisa carregar essa dor sozinho(a) agora. Por favor, fica aqui comigo e, se puder, toque no botão para ligar gratuitamente para o CVV no 188${contactHint}. Estou segurando sua mão daqui — o que posso fazer para te ajudar a atravessar esse minuto em segurança?`;
+      return `${firstName}, sua vida importa muito e você não precisa carregar essa dor sozinho(a) agora. Por favor, fica aqui comigo e, se puder, ligue gratuitamente para o CVV no 188${contactHint}. Estou aqui com você — o que posso fazer para te ajudar a atravessar esse minuto em segurança?`;
     }
 
-    // 2. Pedidos diretos ou conversas sobre Filmes, Livros, Músicas, Exercícios ou Caminhadas
-    if (
-      lower.includes('filme') ||
-      lower.includes('livro') ||
-      lower.includes('sugest') ||
-      lower.includes('dica') ||
-      lower.includes('caminhad') ||
-      lower.includes('caminhar') ||
-      lower.includes('exercício') ||
-      lower.includes('exercicio') ||
-      lower.includes('distrair')
-    ) {
-      return `Boa ideia, ${firstName}! Aqui vão 5 coisas leves que costumam ajudar muito a aliviar a mente:\n• Filme confortante: "Soul", "Divertida Mente" ou "Meu Amigo Totoro" (histórias leves que abraçam a gente);\n• Livro acolhedor: "O Menino, a Toupeira, a Raposa e o Cavalo" ou "As Coisas que Você Só Vê Quando Desacelera";\n• Música: colocar ${preferredMusicLabel} de fundo;\n• Exercício rápido: soltar os ombros, inspirar em 4s e soltar o ar bem devagar em 6s;\n• Caminhada: dar uma volta de 10 minutos sem pressa, sentindo o ar no rosto. Qual dessas ideias te chama mais agora?`;
-    }
-
-    // 3. Vontade de gritar, extravasar, raiva ou frustração intensa
+    // 2. Vontade de gritar, extravasar, raiva ou frustração intensa
     if (
       lower.includes('gritar') ||
       lower.includes('grito') ||
@@ -951,15 +1005,15 @@ export class ChatService {
       lower.includes('sufocada') ||
       lower.includes('frustrad')
     ) {
-      return `${firstName}, pode colocar tudo isso pra fora, sem filtro e sem culpa! Guardar essa pressão no peito machuca demais. Se quiser descarregar essa energia com segurança agora, experimenta um exercício de descarga: gritar abafado num travesseiro, sacudir bem rápido as mãos e os braços, gravar um áudio soltando a voz ou sair para uma caminhada rápida tomando ar fresco e ouvindo ${preferredMusicLabel}. Eu tô aqui do seu lado sem te julgar — o que fez essa tensão acumular tanto hoje?`;
+      return `${firstName}, pode colocar tudo isso pra fora, sem filtro e sem culpa. Guardar essa pressão no peito machuca demais, e faz todo sentido você sentir essa tensão acumulada. O que aconteceu hoje que fez isso pesar tanto?`;
     }
 
-    // 4. Áudio sem transcrição textual
+    // 3. Áudio sem transcrição textual
     if (isAudio && !hasTranscription) {
-      return `Ouvi seu áudio com toda atenção, ${firstName}! Falar em voz alta ou soltar um suspiro no microfone já tira um peso enorme do peito. Pode mandar quantos áudios quiser. Agora que você colocou isso pra fora, que tal fazer um exercício leve de alongar o pescoço, tomar um gole de água ou ouvir ${preferredMusicLabel}? Como seu corpo está se sentindo?`;
+      return `Ouvi seu áudio com toda atenção, ${firstName}. Falar em voz alta já tira um peso enorme do peito, e você pode mandar quantos áudios precisar. Como seu corpo está se sentindo agora?`;
     }
 
-    // 5. Sobrecarga de trabalho / estudos / cobrança
+    // 4. Sobrecarga de trabalho / estudos / cobrança
     if (
       lower.includes('trabalho') ||
       lower.includes('chefe') ||
@@ -972,10 +1026,10 @@ export class ChatService {
       lower.includes('sobrecarregad') ||
       lower.includes('prazo')
     ) {
-      return `Puxa, ${firstName}, carregar tanta cobrança e pressão assim drena qualquer um. Você tem tentado dar conta de muita coisa ao mesmo tempo! Nesse exato minuto você merece uma pausa real: que tal fazer uma caminhada curta para mudar de ambiente, ouvir ${preferredMusicLabel} ou mais tarde assistir a um filme bem leve para desligar a cabeça? O que você mais gosta de fazer quando precisa respirar?`;
+      return `Puxa, ${firstName}, carregar tanta cobrança e pressão assim drena qualquer um. Você tem tentado dar conta de muita coisa ao mesmo tempo e merece uma pausa real. Qual parte disso está pesando mais na sua cabeça agora?`;
     }
 
-    // 6. Sono / insônia / cansaço extremo
+    // 5. Sono / insônia / cansaço extremo
     if (
       lower.includes('sono') ||
       lower.includes('dormir') ||
@@ -985,10 +1039,10 @@ export class ChatService {
       lower.includes('exaust') ||
       lower.includes('esgotad')
     ) {
-      return `Quando a gente não dorme bem ou fica exausto(a), até as menores coisas parecem gigantescas, ${firstName}. Seu corpo está pedindo gentileza hoje. Que tal diminuir as luzes (pode ativar o Modo Noturno aqui no topo), fazer um exercício de respiração lenta, ouvir ${preferredMusicLabel} ou ler algumas páginas de um livro acolhedor como "As Coisas que Você Só Vê Quando Desacelera"? O que costuma te trazer paz nessa hora?`;
+      return `Quando a gente não dorme bem ou fica exausto(a), até as menores coisas parecem gigantescas, ${firstName}. Seu corpo está pedindo gentileza hoje. O que tem deixado sua mente mais agitada na hora de descansar?`;
     }
 
-    // 7. Sintomas físicos de crise de ansiedade / pânico
+    // 6. Sintomas físicos de crise de ansiedade / pânico
     if (
       lower.includes('ansiedade') ||
       lower.includes('ansios') ||
@@ -1001,10 +1055,10 @@ export class ChatService {
       lower.includes('medo') ||
       lower.includes('tremendo')
     ) {
-      return `${firstName}, eu sei que a sensação física da ansiedade assusta, mas lembra: isso é uma onda e ela vai baixar. Vamos fazer um exercício juntos agora: apoia bem os pés no chão, solta os ombros e puxa o ar devagar enquanto escuta ${preferredMusicLabel}. Quando a onda baixar um pouquinho, uma caminhada leve ou um filme tranquilo também ajudam a estabilizar. O que estava passando pela sua cabeça antes do coração acelerar?`;
+      return `${firstName}, eu sei que a sensação física da ansiedade assusta muito, mas isso é uma onda e ela vai passar. Estou aqui do seu lado agora, sem pressa. O que estava passando pela sua cabeça antes disso começar?`;
     }
 
-    // 8. Solidão / tristeza / choro
+    // 7. Solidão / tristeza / choro
     if (
       lower.includes('sozinh') ||
       lower.includes('solidão') ||
@@ -1014,10 +1068,10 @@ export class ChatService {
       lower.includes('chorando') ||
       lower.includes('vazio')
     ) {
-      return `Sinto muito que esteja pesando assim, ${firstName}. Se der vontade de chorar, deixa sair — chorar alivia a alma. Eu sou ${friendName} e estou bem aqui com você. Às vezes colocar um filme confortante (como "Soul" ou "Meu Amigo Totoro"), folhear um livro leve ou dar uma caminhada tomando sol ajuda a aquecer um pouquinho por dentro. Quer me contar o que está mais afligindo você?`;
+      return `Sinto muito que esteja pesando assim, ${firstName}. Se der vontade de chorar, pode deixar sair — eu sou ${friendName} e estou bem aqui com você. Quer me contar o que está mais afligindo você hoje?`;
     }
 
-    // 9. Família / relacionamentos
+    // 8. Família / relacionamentos
     if (
       lower.includes('família') ||
       lower.includes('familia') ||
@@ -1028,11 +1082,11 @@ export class ChatService {
       lower.includes('briga') ||
       lower.includes('discussão')
     ) {
-      return `Desentendimentos com pessoas próximas mexem muito com o nosso emocional, ${firstName}. É totalmente compreensível você ter ficado abalado(a). Dar uma caminhada para respirar novos ares ou ouvir ${preferredMusicLabel} pode te ajudar a recuperar seu centro. O que você gostaria que tivessem entendido sobre o que você sente?`;
+      return `Desentendimentos com pessoas próximas mexem muito com o nosso emocional, ${firstName}. É totalmente compreensível você ter ficado abalado(a). O que você gostaria que tivessem entendido sobre o que você sente?`;
     }
 
-    // 10. Resposta padrão calorosa de amigo com convite e sugestões
-    return `Tô te ouvindo com toda atenção, ${firstName}. É muito bom você estar colocando isso pra fora comigo em vez de guardar tudo sozinho(a). Me conta: o que está mais afligindo você agora, e o que você mais gosta de fazer para relaxar (ouvir uma música, assistir a um filme leve, ler um livro, fazer um exercício de respiração ou dar uma caminhada)?`;
+    // 9. Resposta padrão calorosa e enxuta (opções de exercício/livro/música ficam nos botões sob demanda)
+    return `Tô te ouvindo com toda atenção, ${firstName}. É muito bom você estar colocando isso pra fora comigo em vez de guardar tudo sozinho(a). O que está pesando mais para você nesse momento?`;
   }
 
   /**

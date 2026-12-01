@@ -1,3 +1,13 @@
+export interface TrustedContact {
+  id: string;
+  nome: string;
+  telefone: string;
+  parentesco?: string;
+  mensagemWhatsapp?: string;
+}
+
+export type OnDemandSuggestionType = 'exercise' | 'book' | 'music';
+
 export interface UserPreferences {
   id?: string;
   nomeAmigo?: string;
@@ -7,6 +17,7 @@ export interface UserPreferences {
   modoAleatorio: boolean;
   contatoEmergenciaNome: string | null;
   contatoEmergenciaTelefone: string | null;
+  contatosConfianca?: TrustedContact[];
   hasPreferences?: boolean;
 }
 

@@ -1,6 +1,8 @@
 import { CheckCircle2, MessageCircleHeart, PhoneCall } from 'lucide-react';
 import { useState } from 'react';
+import type { TrustedContact } from '../../types';
 import { FriendChatPanel } from '../chat/FriendChatPanel';
+import { TrustedContactsCard } from '../contacts/TrustedContactsCard';
 import { RelaxingMusicPlayer } from '../music/RelaxingMusicPlayer';
 import { BreathingGuide } from './BreathingGuide';
 
@@ -8,6 +10,7 @@ interface CrisisOverlayProps {
   friendName?: string;
   emergencyContactName?: string | null;
   emergencyContactPhone?: string | null;
+  trustedContacts?: TrustedContact[];
   onStop: () => void;
 }
 
@@ -15,9 +18,23 @@ export function CrisisOverlay({
   friendName = 'Amigo',
   emergencyContactName,
   emergencyContactPhone,
+  trustedContacts,
   onStop,
 }: CrisisOverlayProps) {
   const [isChatPopupOpen, setIsChatPopupOpen] = useState(false);
+
+  const effectiveContacts: TrustedContact[] =
+    trustedContacts && trustedContacts.length > 0
+      ? trustedContacts
+      : emergencyContactPhone
+        ? [
+            {
+              id: 'legacy-primary',
+              nome: emergencyContactName || 'Contato de Confiança',
+              telefone: emergencyContactPhone,
+            },
+          ]
+        : [];
 
   return (
     <div
@@ -59,25 +76,22 @@ export function CrisisOverlay({
           Estou Melhor — Encerrar Modo Crise
         </button>
 
-        <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
-          <a
-            href="tel:188"
-            className="flex items-center justify-center gap-2 rounded-2xl border border-rose-300/40 bg-rose-500/20 px-4 py-3 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/30"
-          >
-            <PhoneCall className="h-4 w-4" />
-            Ligar CVV (188)
-          </a>
+        <a
+          href="tel:188"
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-300/40 bg-rose-500/20 px-4 py-3 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/30"
+        >
+          <PhoneCall className="h-4 w-4" />
+          Ligar CVV (188) — Apoio 24h Gratuito
+        </a>
 
-          {emergencyContactPhone && (
-            <a
-              href={`tel:${emergencyContactPhone}`}
-              className="flex items-center justify-center gap-2 rounded-2xl border border-calm-300/40 bg-calm-500/25 px-4 py-3 text-sm font-semibold text-calm-50 transition hover:bg-calm-500/35"
-            >
-              <PhoneCall className="h-4 w-4" />
-              Ligar {emergencyContactName || 'Emergência'}
-            </a>
-          )}
-        </div>
+        {/* Múltiplos Contatos de Confiança com Ligação, SMS e WhatsApp */}
+        {effectiveContacts.length > 0 && (
+          <TrustedContactsCard
+            contacts={effectiveContacts}
+            variant="crisis"
+            showManageLink={false}
+          />
+        )}
       </div>
 
       {/* Modal / Pop-up Imediato de Conversa com o Amigo */}

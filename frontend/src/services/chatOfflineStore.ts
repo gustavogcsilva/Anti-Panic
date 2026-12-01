@@ -159,7 +159,23 @@ export function buildOfflineFriendReply(params: {
     return `Recebi seu áudio aqui no celular, ${firstName}! Falar em voz alta ajuda muito a tirar o peso do peito. Assim que a conexão voltar, sincronizo tudo automaticamente. Enquanto isso, solta os ombros e puxa o ar devagar comigo... O que mais você quer colocar pra fora?`;
   }
 
-  return `Estou aqui com você mesmo offline, ${firstName}. Guardamos sua mensagem com segurança no dispositivo para sincronizar assim que a internet voltar. Respira fundo comigo (inspira em 4s, segura 2s, solta em 6s)... O que está te afligindo mais nesse momento?`;
+  return `Estou aqui com você mesmo offline, ${firstName}. Guardamos sua mensagem com segurança no dispositivo para sincronizar assim que a internet voltar. O que está pesando mais para você nesse momento?`;
+}
+
+/**
+ * Gera uma sugestão sob demanda localmente quando o usuário está offline.
+ */
+export function buildOfflineOnDemandSuggestion(
+  type: 'exercise' | 'book' | 'music',
+  firstName: string
+): string {
+  if (type === 'exercise') {
+    return `🧘 Exercício rápido de respiração 4-2-6 para ${firstName}:\n• Apoie bem os pés no chão e solte os ombros.\n• Inspire pelo nariz contando até 4.\n• Segure suavemente por 2 segundos.\n• Solte o ar bem devagar pela boca contando até 6 (repita 4 vezes).`;
+  }
+  if (type === 'book') {
+    return `📖 Recomendação de livro para ${firstName}:\n"O Menino, a Toupeira, a Raposa e o Cavalo" — Charlie Mackesy.\nLeitura curta, acolhedora e gentil para abrir em qualquer página quando a mente precisa de descanso.`;
+  }
+  return `🎵 Recomendação de música para ${firstName}:\nColoque uma faixa instrumental suave (como piano calmo, lo-fi ou som de chuva) no player do Respira Emocional em volume baixo para ajudar o corpo a desacelerar.`;
 }
 
 /**

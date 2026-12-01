@@ -1,23 +1,40 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  BookOpen,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   CloudOff,
   FileDown,
   HeartHandshake,
+  Loader2,
+  Music2,
   Pencil,
+  Search,
   Send,
   Sparkles,
   Trash2,
   Wifi,
+  Wind,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { api } from '../../services/api';
 import {
   buildOfflineFriendReply,
+  buildOfflineOnDemandSuggestion,
   buildOfflineReportFromMessages,
   clearOfflineOutbox,
   enqueueOfflineMessage,
@@ -26,7 +43,7 @@ import {
   saveCachedMessages,
 } from '../../services/chatOfflineStore';
 import { generateAndDownloadChatReportPdf } from '../../services/pdfReportGenerator';
-import type { ChatMessage } from '../../types';
+import type { ChatMessage, OnDemandSuggestionType } from '../../types';
 import { ThemeToggleButton } from '../theme/ThemeToggleButton';
 import { AudioMessageBubble } from './AudioMessageBubble';
 import { AudioRecorderBar } from './AudioRecorderBar';
@@ -42,10 +59,58 @@ const SUGGESTED_FRIEND_NAMES = ['Léo', 'Bia', 'Rafa', 'Nina', 'Dani', 'Caio'];
 
 const QUICK_STARTER_PROMPTS = [
   'Estou sentindo muita ansiedade agora',
-  'Me sugere filmes, livros, músicas, exercícios ou uma caminhada',
+  'Quero desabafar sobre o meu dia',
   'Quero gritar e extravasar toda essa tensão',
   'Estou sobrecarregado(a) no trabalho e dormindo mal',
 ];
+
+const ON_DEMAND_OPTIONS: Array<{
+  type: OnDemandSuggestionType;
+  label: string;
+  loadingLabel: string;
+}> = [
+  { type: 'exercise', label: 'Exercício', loadingLabel: 'Gerando exercício...' },
+  { type: 'book', label: 'Recomendação de livro', loadingLabel: 'Buscando livro...' },
+  { type: 'music', label: 'Recomendação de música', loadingLabel: 'Buscando música...' },
+];
+
+function normalizeForSearch(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function formatDayDividerLabel(isoDate: string): string {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayIso = yesterday.toISOString().slice(0, 10);
+
+  const [y, m, d] = isoDate.split('-');
+  const brDate = `${d}/${m}/${y}`;
+
+  if (isoDate === todayIso) return `Hoje • ${brDate}`;
+  if (isoDate === yesterdayIso) return `Ontem • ${brDate}`;
+  return brDate;
+}
+
+function formatMessageDateTime(iso: string): string {
+  const date = new Date(iso);
+  const dayMonth = date.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+  });
+  const time = date.toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `${dayMonth} • ${time}`;
+}
 
 export function FriendChatPanel({
   isCrisisPopup = false,
@@ -66,6 +131,11 @@ export function FriendChatPanel({
   const [inputText, setInputText] = useState('');
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [isSending, setIsSending] = useState(false);
+  const [loadingSuggestionType, setLoadingSuggestionType] =
+    useState<OnDemandSuggestionType | null>(null);
+  const [requestedSuggestionsByMsgId, setRequestedSuggestionsByMsgId] = useState<
+    Record<string, OnDemandSuggestionType[]>
+  >({});
   const [isClearingHistory, setIsClearingHistory] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
@@ -81,13 +151,101 @@ export function FriendChatPanel({
   const [tokenWarning, setTokenWarning] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  // Busca por palavra-chave na conversa
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
 
-  const scrollToBottom = useCallback(() => {
+  // Botão flutuante "Ir para o final da conversa"
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messageNodeRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     window.requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      messagesEndRef.current?.scrollIntoView({ behavior });
+      setShowScrollToBottom(false);
     });
   }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    setShowScrollToBottom(distanceFromBottom > 140);
+  }, []);
+
+  // Resultados da busca por palavra-chave
+  const trimmedSearch = searchQuery.trim();
+  const matchedMessageIds = useMemo(() => {
+    if (!trimmedSearch) return [];
+    const normalizedNeedle = normalizeForSearch(trimmedSearch);
+    return messages
+      .filter((msg) =>
+        normalizeForSearch(msg.conteudoTexto || '').includes(normalizedNeedle)
+      )
+      .map((msg) => msg.id);
+  }, [messages, trimmedSearch]);
+
+  const activeMatchedMessageId =
+    matchedMessageIds.length > 0
+      ? matchedMessageIds[activeMatchIndex % matchedMessageIds.length]
+      : null;
+
+  useEffect(() => {
+    setActiveMatchIndex(0);
+  }, [trimmedSearch]);
+
+  useEffect(() => {
+    if (!activeMatchedMessageId) return;
+    const node = messageNodeRefs.current[activeMatchedMessageId];
+    node?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [activeMatchedMessageId, activeMatchIndex]);
+
+  useEffect(() => {
+    if (isSearchOpen) {
+      window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [isSearchOpen]);
+
+  const navigateSearchMatch = (direction: 'prev' | 'next') => {
+    if (matchedMessageIds.length === 0) return;
+    setActiveMatchIndex((prev) => {
+      if (direction === 'next') {
+        return (prev + 1) % matchedMessageIds.length;
+      }
+      return (prev - 1 + matchedMessageIds.length) % matchedMessageIds.length;
+    });
+  };
+
+  const renderHighlightedText = (text: string, isUser: boolean): ReactNode => {
+    if (!trimmedSearch) return text;
+
+    const regex = new RegExp(`(${escapeRegExp(trimmedSearch)})`, 'gi');
+    const parts = text.split(regex);
+    if (parts.length === 1) return text;
+
+    return parts.map((part, idx) =>
+      idx % 2 === 1 ? (
+        <mark
+          key={idx}
+          className={`rounded px-0.5 font-semibold ${
+            isUser
+              ? 'bg-amber-300 text-slate-900'
+              : 'bg-amber-200 text-slate-900'
+          }`}
+        >
+          {part}
+        </mark>
+      ) : (
+        part
+      )
+    );
+  };
 
   useEffect(() => {
     if (user?.preferences?.nomeAmigo) {
@@ -178,12 +336,12 @@ export function FriendChatPanel({
     void loadConversation();
   }, [loadConversation]);
 
-  // Scroll automático sempre que o histórico é carregado ou uma nova mensagem chega
+  // Scroll automático quando novas mensagens chegam (exceto se o usuário estiver buscando)
   useEffect(() => {
-    if (messages.length > 0) {
-      scrollToBottom();
+    if (messages.length > 0 && !trimmedSearch) {
+      scrollToBottom('smooth');
     }
-  }, [messages.length, scrollToBottom]);
+  }, [messages.length, scrollToBottom, trimmedSearch]);
 
   const handleClearHistory = async () => {
     if (isClearingHistory) return;
@@ -201,7 +359,9 @@ export function FriendChatPanel({
         await api.clearChatHistory();
       }
       setMessages([]);
+      setRequestedSuggestionsByMsgId({});
       setTokenWarning(null);
+      setSearchQuery('');
       await saveCachedMessages(userId, []);
       setStatusToast('Conversa apagada! Pode começar um novo assunto do zero.');
       window.setTimeout(() => setStatusToast(null), 3500);
@@ -365,7 +525,6 @@ export function FriendChatPanel({
       await saveCachedMessages(userId, updatedOnline);
       scrollToBottom();
     } catch {
-      // Se a rede caiu no meio do envio, salva no outbox offline e responde localmente
       await enqueueOfflineMessage({
         localId: optimisticUserMsg.id,
         userId,
@@ -401,6 +560,63 @@ export function FriendChatPanel({
       scrollToBottom();
     } finally {
       setIsSending(false);
+    }
+  };
+
+  /**
+   * Dispara sob demanda APENAS a sugestão clicada pelo usuário (Exercício, Livro ou Música),
+   * economizando tokens nas respostas principais do bot.
+   */
+  const handleRequestOnDemandSuggestion = async (
+    anchorMessageId: string,
+    type: OnDemandSuggestionType
+  ) => {
+    if (isSending || loadingSuggestionType) return;
+
+    setLoadingSuggestionType(type);
+    setErrorBanner(null);
+
+    try {
+      if (!navigator.onLine) {
+        const offlineSuggestion: ChatMessage = {
+          id: `local-suggestion-${type}-${Date.now()}`,
+          remetente: 'FRIEND',
+          tipo: 'TEXT',
+          conteudoTexto: buildOfflineOnDemandSuggestion(type, firstName),
+          criseRelacionada: isCrisisPopup,
+          criadoEm: new Date().toISOString(),
+        };
+        const updated = [...messages, offlineSuggestion];
+        setMessages(updated);
+        await saveCachedMessages(userId, updated);
+      } else {
+        const resp = await api.requestChatSuggestion(type);
+        const updated = [...messages, resp.friendMessage];
+        setMessages(updated);
+        setTokenWarning(resp.tokenWarning ?? null);
+        await saveCachedMessages(userId, updated);
+      }
+
+      setRequestedSuggestionsByMsgId((prev) => ({
+        ...prev,
+        [anchorMessageId]: Array.from(new Set([...(prev[anchorMessageId] ?? []), type])),
+      }));
+      scrollToBottom();
+    } catch {
+      const fallbackSuggestion: ChatMessage = {
+        id: `local-suggestion-${type}-${Date.now()}`,
+        remetente: 'FRIEND',
+        tipo: 'TEXT',
+        conteudoTexto: buildOfflineOnDemandSuggestion(type, firstName),
+        criseRelacionada: isCrisisPopup,
+        criadoEm: new Date().toISOString(),
+      };
+      const updated = [...messages, fallbackSuggestion];
+      setMessages(updated);
+      await saveCachedMessages(userId, updated);
+      scrollToBottom();
+    } finally {
+      setLoadingSuggestionType(null);
     }
   };
 
@@ -497,14 +713,24 @@ export function FriendChatPanel({
     }
   };
 
+  // Identifica a última mensagem enviada pelo bot para exibir as ações sob demanda
+  const lastFriendMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].remetente === 'FRIEND') {
+        return messages[i].id;
+      }
+    }
+    return null;
+  }, [messages]);
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden rounded-3xl border border-calm-100 bg-white shadow-2xl">
       {/* Cabeçalho do Amigo */}
-      <header className="border-b border-calm-100 bg-gradient-to-r from-calm-700 to-calm-600 px-4 py-3.5 text-white">
+      <header className="border-b border-calm-100 bg-gradient-to-r from-calm-700 to-calm-600 px-4 py-3 text-white">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-white shadow-inner">
-              <HeartHandshake className="h-6 w-6" />
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-white shadow-inner sm:h-11 sm:w-11">
+              <HeartHandshake className="h-5 w-5 sm:h-6 sm:w-6" />
             </div>
 
             <div className="min-w-0">
@@ -523,7 +749,7 @@ export function FriendChatPanel({
                   className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-0.5 text-[11px] font-medium text-calm-50 transition hover:bg-white/25"
                 >
                   <Pencil className="h-3 w-3" />
-                  Mudar nome
+                  <span className="hidden xs:inline">Mudar nome</span>
                 </button>
               </div>
 
@@ -544,7 +770,29 @@ export function FriendChatPanel({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <ThemeToggleButton variant="headerDark" showLabel={false} />
+            {/* Botão de Busca por Palavra-Chave */}
+            <button
+              type="button"
+              onClick={() => {
+                setIsSearchOpen((prev) => {
+                  const next = !prev;
+                  if (!next) setSearchQuery('');
+                  return next;
+                });
+              }}
+              title="Buscar palavra-chave na conversa"
+              aria-label="Buscar na conversa"
+              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                isSearchOpen
+                  ? 'bg-white text-calm-800 shadow-sm'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              <Search className="h-4 w-4" />
+              <span className="hidden lg:inline">Buscar</span>
+            </button>
+
+            {isCrisisPopup && <ThemeToggleButton variant="headerDark" showLabel={false} />}
 
             <button
               type="button"
@@ -555,7 +803,7 @@ export function FriendChatPanel({
               className="inline-flex items-center gap-1 rounded-xl bg-white/15 px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500/80 disabled:opacity-50"
             >
               <Trash2 className="h-4 w-4" />
-              <span className="hidden md:inline">Apagar conversa</span>
+              <span className="hidden md:inline">Apagar</span>
             </button>
 
             <button
@@ -563,7 +811,7 @@ export function FriendChatPanel({
               onClick={() => setIsPdfModalOpen(true)}
               disabled={isGeneratingPdf}
               title="Filtrar por data e baixar Relatório de Conversas em PDF"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/25 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-white/25 disabled:opacity-50 sm:px-3"
             >
               <FileDown className="h-4 w-4" />
               <span className="hidden sm:inline">
@@ -634,11 +882,74 @@ export function FriendChatPanel({
         )}
       </header>
 
-      {/* Notificações rápidas e Aviso Discreto de Tokens Diários */}
+      {/* Barra de Busca por Palavra-Chave na Conversa */}
+      {isSearchOpen && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-calm-100 bg-calm-50/90 px-3 py-2">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  navigateSearchMatch(e.shiftKey ? 'prev' : 'next');
+                }
+              }}
+              placeholder="Buscar palavra-chave na conversa (ex: trabalho, sono, crise)..."
+              className="w-full rounded-xl border border-calm-200 bg-white py-1.5 pl-8 pr-7 text-xs text-slate-800 outline-none focus:border-calm-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Limpar busca"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {trimmedSearch && (
+            <div className="flex items-center gap-1">
+              <span className="rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 border border-slate-200">
+                {matchedMessageIds.length > 0
+                  ? `${(activeMatchIndex % matchedMessageIds.length) + 1} de ${matchedMessageIds.length}`
+                  : '0 resultados'}
+              </span>
+              <button
+                type="button"
+                disabled={matchedMessageIds.length === 0}
+                onClick={() => navigateSearchMatch('prev')}
+                title="Resultado anterior"
+                aria-label="Resultado anterior"
+                className="rounded-lg border border-calm-200 bg-white p-1 text-calm-800 transition hover:bg-calm-100 disabled:opacity-40"
+              >
+                <ChevronUp className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                disabled={matchedMessageIds.length === 0}
+                onClick={() => navigateSearchMatch('next')}
+                title="Próximo resultado"
+                aria-label="Próximo resultado"
+                className="rounded-lg border border-calm-200 bg-white p-1 text-calm-800 transition hover:bg-calm-100 disabled:opacity-40"
+              >
+                <ChevronDown className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Notificações rápidas e Aviso Discreto de Tokens */}
       {tokenWarning && (
         <div
           role="status"
-          className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/70 dark:text-amber-200"
+          className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800"
         >
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{tokenWarning}</span>
@@ -657,99 +968,196 @@ export function FriendChatPanel({
         </div>
       )}
 
-      {/* Lista de Mensagens */}
-      <div className="flex-1 space-y-3.5 overflow-y-auto bg-gradient-to-b from-calm-50/60 via-white to-calm-50/40 px-4 py-4">
-        {isLoadingHistory ? (
-          <div className="flex h-40 items-center justify-center text-xs text-slate-500">
-            Preparando espaço de conversa com {friendName}...
-          </div>
-        ) : messages.length === 0 ? (
-          <div className="flex h-48 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-slate-500">
-            <HeartHandshake className="h-8 w-8 text-calm-500" />
-            <p className="font-semibold text-slate-700">
-              Nova conversa com {friendName}
-            </p>
-            <p>
-              Escreva abaixo ou grave um áudio no microfone para começar um novo assunto do zero.
-            </p>
-          </div>
-        ) : (
-          messages.map((msg) => {
-            const isUser = msg.remetente === 'USER';
-            const timeLabel = new Date(msg.criadoEm).toLocaleTimeString('pt-BR', {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
+      {/* Área de Mensagens + Botão Flutuante "Ir para o final" */}
+      <div className="relative flex-1 min-h-0">
+        <div
+          ref={messagesContainerRef}
+          onScroll={handleMessagesScroll}
+          className="h-full space-y-3.5 overflow-y-auto bg-gradient-to-b from-calm-50/60 via-white to-calm-50/40 px-4 py-4"
+        >
+          {isLoadingHistory ? (
+            <div className="flex h-40 items-center justify-center text-xs text-slate-500">
+              Preparando espaço de conversa com {friendName}...
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="flex h-48 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-slate-500">
+              <HeartHandshake className="h-8 w-8 text-calm-500" />
+              <p className="font-semibold text-slate-700">
+                Nova conversa com {friendName}
+              </p>
+              <p>
+                Escreva abaixo ou grave um áudio no microfone para começar um novo assunto do zero.
+              </p>
+            </div>
+          ) : (
+            messages.map((msg, idx) => {
+              const isUser = msg.remetente === 'USER';
+              const currentDayIso = msg.criadoEm.slice(0, 10);
+              const prevDayIso = idx > 0 ? messages[idx - 1].criadoEm.slice(0, 10) : null;
+              const showDayDivider = currentDayIso !== prevDayIso;
+              const dateTimeLabel = formatMessageDateTime(msg.criadoEm);
+              const isActiveSearchHit = activeMatchedMessageId === msg.id;
+              const isAnySearchHit =
+                Boolean(trimmedSearch) && matchedMessageIds.includes(msg.id);
+              const isLatestFriendReply =
+                !isUser && msg.id === lastFriendMessageId && !isSending;
+              const requestedForThis = requestedSuggestionsByMsgId[msg.id] ?? [];
 
-            return (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-              >
-                <div
-                  className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm shadow-sm sm:max-w-[75%] ${
-                    isUser
-                      ? 'rounded-br-sm bg-calm-600 text-white'
-                      : 'rounded-bl-sm border border-calm-100 bg-white text-slate-800'
-                  }`}
-                >
-                  <p
-                    className={`mb-1 text-[11px] font-bold ${
-                      isUser ? 'text-calm-100' : 'text-calm-700'
-                    }`}
-                  >
-                    {isUser ? 'Você' : friendName}
-                  </p>
-
-                  {msg.tipo === 'AUDIO' ? (
-                    <AudioMessageBubble
-                      audioUrl={msg.audioUrl}
-                      audioDuration={msg.audioDuration}
-                      transcriptionText={msg.conteudoTexto}
-                      isUser={isUser}
-                    />
-                  ) : (
-                    <p className="whitespace-pre-wrap leading-relaxed">
-                      {msg.conteudoTexto}
-                    </p>
+              return (
+                <div key={msg.id}>
+                  {/* Separador claro de Data */}
+                  {showDayDivider && (
+                    <div className="my-2 flex justify-center">
+                      <span className="rounded-full border border-calm-100 bg-white/95 px-3 py-0.5 text-[11px] font-semibold text-slate-500 shadow-xs">
+                        {formatDayDividerLabel(currentDayIso)}
+                      </span>
+                    </div>
                   )}
 
                   <div
-                    className={`mt-1.5 flex items-center justify-end gap-1.5 text-[10px] ${
-                      isUser ? 'text-calm-100' : 'text-slate-400'
-                    }`}
+                    ref={(el) => {
+                      messageNodeRefs.current[msg.id] = el;
+                    }}
+                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
-                    <span>{timeLabel}</span>
-                    {msg.pendingSync && (
-                      <span
-                        title="Salvo offline — será sincronizado quando a conexão voltar"
-                        className="inline-flex items-center gap-0.5 text-amber-200"
+                    <div
+                      className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm shadow-sm transition sm:max-w-[78%] ${
+                        isUser
+                          ? 'rounded-br-sm bg-calm-600 text-white'
+                          : 'rounded-bl-sm border border-calm-100 bg-white text-slate-800'
+                      } ${
+                        isActiveSearchHit
+                          ? 'ring-2 ring-amber-400 ring-offset-2'
+                          : isAnySearchHit
+                            ? 'ring-1 ring-amber-300'
+                            : ''
+                      }`}
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-3">
+                        <p
+                          className={`text-[11px] font-bold ${
+                            isUser ? 'text-calm-100' : 'text-calm-700'
+                          }`}
+                        >
+                          {isUser ? 'Você' : friendName}
+                        </p>
+                        {msg.criseRelacionada && isUser && (
+                          <span className="rounded-full bg-rose-500/25 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Modo Crise
+                          </span>
+                        )}
+                      </div>
+
+                      {msg.tipo === 'AUDIO' ? (
+                        <AudioMessageBubble
+                          audioUrl={msg.audioUrl}
+                          audioDuration={msg.audioDuration}
+                          transcriptionText={msg.conteudoTexto}
+                          isUser={isUser}
+                        />
+                      ) : (
+                        <p className="whitespace-pre-wrap leading-relaxed">
+                          {renderHighlightedText(msg.conteudoTexto, isUser)}
+                        </p>
+                      )}
+
+                      <div
+                        className={`mt-1.5 flex items-center justify-end gap-1.5 text-[10px] ${
+                          isUser ? 'text-calm-100' : 'text-slate-400'
+                        }`}
                       >
-                        <Clock className="h-3 w-3" />
-                        offline
-                      </span>
+                        <span>{dateTimeLabel}</span>
+                        {msg.pendingSync && (
+                          <span
+                            title="Salvo offline — será sincronizado quando a conexão voltar"
+                            className="inline-flex items-center gap-0.5 text-amber-200"
+                          >
+                            <Clock className="h-3 w-3" />
+                            offline
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Opções sob demanda após a resposta do bot (economia de tokens) */}
+                    {isLatestFriendReply && (
+                      <div className="mt-2 flex max-w-[92%] flex-wrap items-center gap-1.5 sm:max-w-[82%]">
+                        <span className="w-full text-[11px] font-medium text-slate-500">
+                          Quer complementar agora? Escolha sob demanda:
+                        </span>
+                        {ON_DEMAND_OPTIONS.map((option) => {
+                          const isLoadingThis = loadingSuggestionType === option.type;
+                          const alreadyRequested = requestedForThis.includes(option.type);
+                          const Icon =
+                            option.type === 'exercise'
+                              ? Wind
+                              : option.type === 'book'
+                                ? BookOpen
+                                : Music2;
+
+                          return (
+                            <button
+                              key={option.type}
+                              type="button"
+                              disabled={Boolean(loadingSuggestionType) || alreadyRequested}
+                              onClick={() =>
+                                void handleRequestOnDemandSuggestion(msg.id, option.type)
+                              }
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                                alreadyRequested
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border-calm-200 bg-white text-calm-800 shadow-xs hover:border-calm-400 hover:bg-calm-50 disabled:opacity-50'
+                              }`}
+                            >
+                              {isLoadingThis ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : alreadyRequested ? (
+                                <Check className="h-3.5 w-3.5" />
+                              ) : (
+                                <Icon className="h-3.5 w-3.5 text-calm-600" />
+                              )}
+                              <span>
+                                {isLoadingThis ? option.loadingLabel : option.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
                 </div>
+              );
+            })
+          )}
+
+          {isSending && (
+            <div className="flex items-start">
+              <div className="rounded-2xl rounded-bl-sm border border-calm-100 bg-white px-4 py-2.5 text-xs font-medium text-calm-700 shadow-sm">
+                {friendName} está te ouvindo e escrevendo...
               </div>
-            );
-          })
-        )}
-
-        {isSending && (
-          <div className="flex items-start">
-            <div className="rounded-2xl rounded-bl-sm border border-calm-100 bg-white px-4 py-2.5 text-xs font-medium text-calm-700 shadow-sm">
-              {friendName} está te ouvindo e escrevendo...
             </div>
-          </div>
-        )}
+          )}
 
-        <div ref={messagesEndRef} />
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Botão flutuante "Ir para o final da conversa" */}
+        {showScrollToBottom && (
+          <button
+            type="button"
+            onClick={() => scrollToBottom('smooth')}
+            aria-label="Ir para o final da conversa"
+            className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-calm-200 bg-calm-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-calm-900/20 transition hover:bg-calm-700 active:scale-95"
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+            <span>Ir para o final</span>
+          </button>
+        )}
       </div>
 
       {/* Sugestões rápidas de desabafo / acolhimento */}
       <div className="border-t border-calm-100 bg-calm-50/60 px-3 py-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
           <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-calm-700">
             <Sparkles className="h-3 w-3" />
             Desabafo rápido:

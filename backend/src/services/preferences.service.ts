@@ -1,5 +1,13 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { AppError } from '../utils/appError';
+
+export interface TrustedContact {
+  id: string;
+  nome: string;
+  telefone: string;
+  parentesco?: string;
+  mensagemWhatsapp?: string;
+}
 
 export interface UpsertPreferencesInput {
   nomeAmigo?: string;
@@ -9,6 +17,7 @@ export interface UpsertPreferencesInput {
   modoAleatorio: boolean;
   contatoEmergenciaNome?: string | null;
   contatoEmergenciaTelefone?: string | null;
+  contatosConfianca?: TrustedContact[];
 }
 
 function sanitizeFriendName(raw?: string | null): string {
@@ -19,6 +28,59 @@ function sanitizeFriendName(raw?: string | null): string {
     .trim()
     .slice(0, 60);
   return cleaned.length >= 2 ? cleaned : 'Amigo';
+}
+
+export function normalizeTrustedContacts(
+  raw: unknown,
+  legacyName?: string | null,
+  legacyPhone?: string | null
+): TrustedContact[] {
+  const list: TrustedContact[] = [];
+
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length && list.length < 15; i += 1) {
+      const item = raw[i] as Record<string, unknown> | null;
+      if (!item || typeof item !== 'object') continue;
+      const nome = String(item.nome ?? '').trim().slice(0, 120);
+      const telefone = String(item.telefone ?? '')
+        .replace(/[^\d+]/g, '')
+        .trim()
+        .slice(0, 32);
+      if (!nome || !telefone) continue;
+
+      const id =
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim().slice(0, 64)
+          : `contact-${i + 1}`;
+      const parentesco =
+        typeof item.parentesco === 'string' && item.parentesco.trim()
+          ? item.parentesco.trim().slice(0, 60)
+          : undefined;
+      const mensagemWhatsapp =
+        typeof item.mensagemWhatsapp === 'string' && item.mensagemWhatsapp.trim()
+          ? item.mensagemWhatsapp.trim().slice(0, 300)
+          : undefined;
+
+      list.push({
+        id,
+        nome,
+        telefone,
+        ...(parentesco ? { parentesco } : {}),
+        ...(mensagemWhatsapp ? { mensagemWhatsapp } : {}),
+      });
+    }
+  }
+
+  // Retrocompatibilidade: se ainda não houver lista mas existir contato único legado
+  if (list.length === 0 && legacyPhone && legacyPhone.replace(/[^\d+]/g, '').trim()) {
+    list.push({
+      id: 'legacy-primary',
+      nome: legacyName?.trim() || 'Contato de Confiança',
+      telefone: legacyPhone.replace(/[^\d+]/g, '').trim(),
+    });
+  }
+
+  return list;
 }
 
 export class PreferencesService {
@@ -38,9 +100,16 @@ export class PreferencesService {
         modoAleatorio: false,
         contatoEmergenciaNome: null,
         contatoEmergenciaTelefone: null,
+        contatosConfianca: [] as TrustedContact[],
         hasPreferences: false,
       };
     }
+
+    const contatosConfianca = normalizeTrustedContacts(
+      preferences.contatosConfianca,
+      preferences.contatoEmergenciaNome,
+      preferences.contatoEmergenciaTelefone
+    );
 
     return {
       id: preferences.id,
@@ -49,8 +118,11 @@ export class PreferencesService {
       generosMusicais: preferences.generosMusicais,
       artistasPreferidos: preferences.artistasPreferidos,
       modoAleatorio: preferences.modoAleatorio,
-      contatoEmergenciaNome: preferences.contatoEmergenciaNome,
-      contatoEmergenciaTelefone: preferences.contatoEmergenciaTelefone,
+      contatoEmergenciaNome:
+        contatosConfianca[0]?.nome ?? preferences.contatoEmergenciaNome,
+      contatoEmergenciaTelefone:
+        contatosConfianca[0]?.telefone ?? preferences.contatoEmergenciaTelefone,
+      contatosConfianca,
       hasPreferences:
         preferences.modoAleatorio ||
         preferences.generosMusicais.length > 0 ||
@@ -87,9 +159,19 @@ export class PreferencesService {
     }
 
     const nomeAmigo = sanitizeFriendName(input.nomeAmigo);
-    const contatoEmergenciaNome = input.contatoEmergenciaNome?.trim() || null;
+    const contatosConfianca = normalizeTrustedContacts(
+      input.contatosConfianca,
+      input.contatoEmergenciaNome,
+      input.contatoEmergenciaTelefone
+    );
+
+    const contatoEmergenciaNome =
+      contatosConfianca[0]?.nome ?? (input.contatoEmergenciaNome?.trim() || null);
     const contatoEmergenciaTelefone =
-      input.contatoEmergenciaTelefone?.replace(/[^\d+]/g, '').trim() || null;
+      contatosConfianca[0]?.telefone ??
+      (input.contatoEmergenciaTelefone?.replace(/[^\d+]/g, '').trim() || null);
+
+    const jsonContacts = contatosConfianca as unknown as Prisma.InputJsonValue;
 
     const saved = await this.prisma.userPreferences.upsert({
       where: { userId },
@@ -102,6 +184,7 @@ export class PreferencesService {
         modoAleatorio: input.modoAleatorio,
         contatoEmergenciaNome,
         contatoEmergenciaTelefone,
+        contatosConfianca: jsonContacts,
       },
       update: {
         ...(input.nomeAmigo !== undefined ? { nomeAmigo } : {}),
@@ -111,8 +194,17 @@ export class PreferencesService {
         modoAleatorio: input.modoAleatorio,
         contatoEmergenciaNome,
         contatoEmergenciaTelefone,
+        ...(input.contatosConfianca !== undefined
+          ? { contatosConfianca: jsonContacts }
+          : {}),
       },
     });
+
+    const normalizedSaved = normalizeTrustedContacts(
+      saved.contatosConfianca,
+      saved.contatoEmergenciaNome,
+      saved.contatoEmergenciaTelefone
+    );
 
     return {
       id: saved.id,
@@ -123,6 +215,7 @@ export class PreferencesService {
       modoAleatorio: saved.modoAleatorio,
       contatoEmergenciaNome: saved.contatoEmergenciaNome,
       contatoEmergenciaTelefone: saved.contatoEmergenciaTelefone,
+      contatosConfianca: normalizedSaved,
       hasPreferences: true,
     };
   }
@@ -144,6 +237,12 @@ export class PreferencesService {
       },
     });
 
+    const contatosConfianca = normalizeTrustedContacts(
+      saved.contatosConfianca,
+      saved.contatoEmergenciaNome,
+      saved.contatoEmergenciaTelefone
+    );
+
     return {
       id: saved.id,
       nomeAmigo: saved.nomeAmigo,
@@ -153,6 +252,7 @@ export class PreferencesService {
       modoAleatorio: saved.modoAleatorio,
       contatoEmergenciaNome: saved.contatoEmergenciaNome,
       contatoEmergenciaTelefone: saved.contatoEmergenciaTelefone,
+      contatosConfianca,
       hasPreferences:
         saved.modoAleatorio ||
         saved.generosMusicais.length > 0 ||
@@ -176,6 +276,12 @@ export class PreferencesService {
       },
     });
 
+    const contatosConfianca = normalizeTrustedContacts(
+      saved.contatosConfianca,
+      saved.contatoEmergenciaNome,
+      saved.contatoEmergenciaTelefone
+    );
+
     return {
       id: saved.id,
       nomeAmigo: saved.nomeAmigo,
@@ -185,6 +291,7 @@ export class PreferencesService {
       modoAleatorio: saved.modoAleatorio,
       contatoEmergenciaNome: saved.contatoEmergenciaNome,
       contatoEmergenciaTelefone: saved.contatoEmergenciaTelefone,
+      contatosConfianca,
       hasPreferences:
         saved.modoAleatorio ||
         saved.generosMusicais.length > 0 ||

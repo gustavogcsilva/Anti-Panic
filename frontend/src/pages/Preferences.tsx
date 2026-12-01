@@ -1,19 +1,24 @@
 import {
   Check,
   Music2,
+  Pencil,
   Phone,
   Plus,
   Shuffle,
   Sparkles,
+  Trash2,
   UserRound,
+  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ThemeToggleButton } from '../components/theme/ThemeToggleButton';
+import { TrustedContactsCard } from '../components/contacts/TrustedContactsCard';
+import { AppHeader } from '../components/layout/AppHeader';
 import { useAuth } from '../contexts/AuthContext';
 import { ApiError, api } from '../services/api';
 import { prefetchOfflineTracks } from '../services/audioCache';
+import type { TrustedContact } from '../types';
 
 const SUGGESTED_GENRES = [
   { id: 'acoustic', label: 'Acústico' },
@@ -27,6 +32,29 @@ const SUGGESTED_GENRES = [
   { id: 'reggae', label: 'Reggae Positivo' },
   { id: 'electronic', label: 'Chillout' },
 ];
+
+const DEFAULT_WA_MESSAGE =
+  'Oi, estou passando por um momento de ansiedade agora. Você pode conversar comigo ou me ligar um minutinho?';
+
+function buildInitialContacts(prefs?: {
+  contatosConfianca?: TrustedContact[];
+  contatoEmergenciaNome?: string | null;
+  contatoEmergenciaTelefone?: string | null;
+} | null): TrustedContact[] {
+  if (prefs?.contatosConfianca && prefs.contatosConfianca.length > 0) {
+    return prefs.contatosConfianca;
+  }
+  if (prefs?.contatoEmergenciaTelefone) {
+    return [
+      {
+        id: 'legacy-primary',
+        nome: prefs.contatoEmergenciaNome || 'Contato de Confiança',
+        telefone: prefs.contatoEmergenciaTelefone,
+      },
+    ];
+  }
+  return [];
+}
 
 export function Preferences() {
   const { user, token, updateLocalPreferences } = useAuth();
@@ -46,12 +74,17 @@ export function Preferences() {
   const [modoAleatorio, setModoAleatorio] = useState<boolean>(
     user?.preferences?.modoAleatorio ?? false
   );
-  const [contatoEmergenciaNome, setContatoEmergenciaNome] = useState(
-    user?.preferences?.contatoEmergenciaNome ?? ''
+
+  // Múltiplos contatos de confiança
+  const [contatosConfianca, setContatosConfianca] = useState<TrustedContact[]>(() =>
+    buildInitialContacts(user?.preferences)
   );
-  const [contatoEmergenciaTelefone, setContatoEmergenciaTelefone] = useState(
-    user?.preferences?.contatoEmergenciaTelefone ?? ''
-  );
+  const [draftContactId, setDraftContactId] = useState<string | null>(null);
+  const [draftContactNome, setDraftContactNome] = useState('');
+  const [draftContactTelefone, setDraftContactTelefone] = useState('');
+  const [draftContactParentesco, setDraftContactParentesco] = useState('');
+  const [draftContactMensagem, setDraftContactMensagem] = useState(DEFAULT_WA_MESSAGE);
+  const [contactFormError, setContactFormError] = useState<string | null>(null);
 
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,8 +99,7 @@ export function Preferences() {
         setGenerosMusicais(preferences.generosMusicais ?? []);
         setArtistasPreferidos(preferences.artistasPreferidos ?? []);
         setModoAleatorio(Boolean(preferences.modoAleatorio));
-        setContatoEmergenciaNome(preferences.contatoEmergenciaNome ?? '');
-        setContatoEmergenciaTelefone(preferences.contatoEmergenciaTelefone ?? '');
+        setContatosConfianca(buildInitialContacts(preferences));
       } catch {
         // Usa snapshot em memória se estiver sem rede
       }
@@ -119,6 +151,69 @@ export function Preferences() {
     setArtistasPreferidos((prev) => prev.filter((item) => item !== artist));
   };
 
+  const resetContactDraft = () => {
+    setDraftContactId(null);
+    setDraftContactNome('');
+    setDraftContactTelefone('');
+    setDraftContactParentesco('');
+    setDraftContactMensagem(DEFAULT_WA_MESSAGE);
+    setContactFormError(null);
+  };
+
+  const handleSaveDraftContact = () => {
+    setContactFormError(null);
+    const nome = draftContactNome.trim();
+    const telefone = draftContactTelefone.trim();
+    const digits = telefone.replace(/\D/g, '');
+
+    if (!nome) {
+      setContactFormError('Informe o nome da pessoa de confiança.');
+      return;
+    }
+    if (digits.length < 8) {
+      setContactFormError('Informe um número de telefone válido com DDD.');
+      return;
+    }
+
+    const newEntry: TrustedContact = {
+      id: draftContactId || `contact-${Date.now()}`,
+      nome,
+      telefone,
+      parentesco: draftContactParentesco.trim() || undefined,
+      mensagemWhatsapp: draftContactMensagem.trim() || undefined,
+    };
+
+    if (draftContactId) {
+      setContatosConfianca((prev) =>
+        prev.map((c) => (c.id === draftContactId ? newEntry : c))
+      );
+    } else {
+      if (contatosConfianca.length >= 15) {
+        setContactFormError('Limite máximo de 15 contatos de confiança atingido.');
+        return;
+      }
+      setContatosConfianca((prev) => [...prev, newEntry]);
+    }
+
+    resetContactDraft();
+  };
+
+  const handleEditContact = (contact: TrustedContact) => {
+    setDraftContactId(contact.id);
+    setDraftContactNome(contact.nome);
+    setDraftContactTelefone(contact.telefone);
+    setDraftContactParentesco(contact.parentesco ?? '');
+    setDraftContactMensagem(contact.mensagemWhatsapp ?? DEFAULT_WA_MESSAGE);
+    setContactFormError(null);
+  };
+
+  const handleRemoveContact = (id: string) => {
+    setContatosConfianca((prev) => prev.filter((c) => c.id !== id));
+    if (draftContactId === id) {
+      resetContactDraft();
+    }
+  };
+
   const handleKeyDownAdd = (event: KeyboardEvent<HTMLInputElement>, action: () => void) => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -137,6 +232,24 @@ export function Preferences() {
       return;
     }
 
+    // Se o usuário digitou um contato no formulário mas esqueceu de clicar em "Adicionar contato", inclui automaticamente
+    let finalContacts = [...contatosConfianca];
+    if (
+      draftContactNome.trim() &&
+      draftContactTelefone.replace(/\D/g, '').length >= 8
+    ) {
+      const autoEntry: TrustedContact = {
+        id: draftContactId || `contact-${Date.now()}`,
+        nome: draftContactNome.trim(),
+        telefone: draftContactTelefone.trim(),
+        parentesco: draftContactParentesco.trim() || undefined,
+        mensagemWhatsapp: draftContactMensagem.trim() || undefined,
+      };
+      finalContacts = draftContactId
+        ? finalContacts.map((c) => (c.id === draftContactId ? autoEntry : c))
+        : [...finalContacts, autoEntry];
+    }
+
     setIsSaving(true);
 
     try {
@@ -145,13 +258,12 @@ export function Preferences() {
         generosMusicais,
         artistasPreferidos,
         modoAleatorio,
-        contatoEmergenciaNome: contatoEmergenciaNome.trim() || null,
-        contatoEmergenciaTelefone: contatoEmergenciaTelefone.trim() || null,
+        contatoEmergenciaNome: finalContacts[0]?.nome ?? null,
+        contatoEmergenciaTelefone: finalContacts[0]?.telefone ?? null,
+        contatosConfianca: finalContacts,
       });
 
       updateLocalPreferences(preferences);
-
-      // Dispara o pré-carregamento em background das 5 faixas no Cache Storage offline
       void prefetchOfflineTracks(token);
 
       navigate('/', { replace: true });
@@ -167,22 +279,21 @@ export function Preferences() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-calm-50 via-white to-calm-100/50 px-4 py-8">
-      <div className="mx-auto max-w-xl">
+    <div className="min-h-screen bg-gradient-to-b from-calm-50 via-white to-calm-100/50">
+      <AppHeader />
+
+      <div className="mx-auto max-w-xl px-4 py-6">
         <header className="mb-6 text-center">
-          <div className="mb-3 flex justify-end">
-            <ThemeToggleButton />
-          </div>
           <div className="mx-auto mb-3 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-calm-100 text-calm-700">
             <Music2 className="h-6 w-6" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-800">
-            Personalize seu refúgio sonoro
+            Personalize seu refúgio emocional
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
             Olá, <span className="font-semibold text-calm-800">{user?.nome?.split(' ')[0]}</span>!
-            Conte o que traz paz ou alegria para você. Vamos guardar 5 músicas no seu celular para
-            tocar na hora, mesmo sem internet.
+            Configure seu amigo de conversa, suas músicas acolhedoras e sua rede de contatos de
+            confiança.
           </p>
         </header>
 
@@ -213,7 +324,7 @@ export function Preferences() {
               ))}
             </div>
 
-            <div className="mt-3 relative">
+            <div className="relative mt-3">
               <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -308,7 +419,6 @@ export function Preferences() {
                 );
               })}
 
-              {/* Exibe gêneros personalizados adicionados pelo usuário */}
               {generosMusicais
                 .filter((g) => !SUGGESTED_GENRES.some((s) => s.id === g))
                 .map((custom) => (
@@ -402,38 +512,150 @@ export function Preferences() {
             )}
           </section>
 
-          {/* Seção 3: Contato de Emergência */}
+          {/* Seção 3: Múltiplos Contatos de Confiança (Ligação, SMS, WhatsApp) */}
           <section className="rounded-3xl border border-calm-100 bg-white p-5 shadow-sm">
-            <h2 className="text-base font-semibold text-slate-800">
-              3. Pessoa de confiança (opcional)
-            </h2>
+            <div className="flex items-center gap-2">
+              <Users className="h-5 w-5 text-calm-700" />
+              <h2 className="text-base font-semibold text-slate-800">
+                3. Contatos de Confiança (múltiplos)
+              </h2>
+            </div>
             <p className="mt-0.5 text-xs text-slate-500">
-              Ficará disponível para ligação com 1 toque no Modo Crise, junto ao CVV (188).
+              Cadastre quantas pessoas quiser. Cada contato terá ações rápidas de{' '}
+              <strong>Ligação</strong>, <strong>SMS</strong> e <strong>WhatsApp</strong> na tela
+              inicial e no Modo Crise.
             </p>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="relative">
-                <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={contatoEmergenciaNome}
-                  onChange={(e) => setContatoEmergenciaNome(e.target.value)}
-                  placeholder="Nome (ex: Mãe, Ana)"
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none focus:border-calm-500 focus:bg-white"
+            {/* Formulário de inclusão / edição */}
+            <div className="mt-4 space-y-3 rounded-2xl border border-calm-100 bg-calm-50/50 p-3.5">
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="relative">
+                  <UserRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={draftContactNome}
+                    onChange={(e) => setDraftContactNome(e.target.value)}
+                    placeholder="Nome (ex: Mãe, Ana, Dr. João)"
+                    className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 outline-none focus:border-calm-500"
+                  />
+                </div>
+
+                <div className="relative">
+                  <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="tel"
+                    maxLength={32}
+                    value={draftContactTelefone}
+                    onChange={(e) => setDraftContactTelefone(e.target.value)}
+                    placeholder="Telefone com DDD (ex: 11999998888)"
+                    className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 outline-none focus:border-calm-500"
+                  />
+                </div>
+              </div>
+
+              <input
+                type="text"
+                maxLength={60}
+                value={draftContactParentesco}
+                onChange={(e) => setDraftContactParentesco(e.target.value)}
+                placeholder="Vínculo / parentesco (opcional — ex: Mãe, Melhor amiga, Terapeuta)"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-calm-500"
+              />
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  Mensagem de apoio padrão (SMS / WhatsApp):
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={300}
+                  value={draftContactMensagem}
+                  onChange={(e) => setDraftContactMensagem(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-calm-500"
                 />
               </div>
 
-              <div className="relative">
-                <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="tel"
-                  value={contatoEmergenciaTelefone}
-                  onChange={(e) => setContatoEmergenciaTelefone(e.target.value)}
-                  placeholder="Telefone com DDD"
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none focus:border-calm-500 focus:bg-white"
-                />
+              {contactFormError && (
+                <p className="text-xs font-medium text-rose-600">{contactFormError}</p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveDraftContact}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-calm-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-calm-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  {draftContactId ? 'Atualizar contato' : 'Adicionar contato'}
+                </button>
+                {draftContactId && (
+                  <button
+                    type="button"
+                    onClick={resetContactDraft}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    Cancelar edição
+                  </button>
+                )}
               </div>
             </div>
+
+            {/* Lista gerenciável de contatos cadastrados */}
+            {contatosConfianca.length > 0 && (
+              <div className="mt-4 space-y-2.5">
+                <p className="text-xs font-semibold text-slate-600">
+                  Contatos cadastrados ({contatosConfianca.length}):
+                </p>
+
+                {contatosConfianca.map((contact) => (
+                  <div
+                    key={contact.id}
+                    className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-slate-800">
+                        {contact.nome}{' '}
+                        {contact.parentesco && (
+                          <span className="ml-1 rounded-full bg-calm-100 px-2 py-0.5 text-[10px] font-semibold text-calm-800">
+                            {contact.parentesco}
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-xs text-slate-500">{contact.telefone}</p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleEditContact(contact)}
+                        title="Editar contato"
+                        aria-label={`Editar ${contact.nome}`}
+                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-calm-100 hover:text-calm-800"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveContact(contact.id)}
+                        title="Remover contato"
+                        aria-label={`Remover ${contact.nome}`}
+                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-100 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {/* Prévia interativa das ações rápidas */}
+                <div className="pt-2">
+                  <TrustedContactsCard
+                    contacts={contatosConfianca}
+                    showManageLink={false}
+                  />
+                </div>
+              </div>
+            )}
           </section>
 
           {error && (

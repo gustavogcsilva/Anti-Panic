@@ -28,6 +28,9 @@ chatRouter.post('/message', chatMessageLimiter, (req, res, next) =>
 chatRouter.post('/sync', chatMessageLimiter, (req, res, next) =>
   chatController.syncOffline(req, res, next)
 );
+chatRouter.post('/suggestion', chatMessageLimiter, (req, res, next) =>
+  chatController.requestSuggestion(req, res, next)
+);
 chatRouter.get('/report-data', (req, res, next) => chatController.getReportData(req, res, next));
 
 export { chatRouter };

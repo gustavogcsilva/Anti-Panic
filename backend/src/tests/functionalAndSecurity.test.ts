@@ -154,27 +154,70 @@ async function runSuite() {
     );
     console.log('  ✔ Mensagens de texto e acolhimento para extravasar validados.');
 
-    console.log('▶ [FUNCIONAL 5/8] Sugestões amplas do Amigo (Filmes, Livros, Músicas, Exercícios e Caminhadas)...');
-    const msgSuggestRes = await requestJson(baseUrl, '/chat/message', {
+    console.log('▶ [FUNCIONAL 5/8] Economia de tokens: opções sob demanda (Exercício, Livro e Música)...');
+    const sugExercise = await requestJson(baseUrl, '/api/chat/suggestion', {
       method: 'POST',
       token: tokenA,
+      body: { type: 'exercise' },
+    });
+    assert.strictEqual(sugExercise.status, 201);
+    assert.strictEqual(sugExercise.data.suggestionType, 'exercise');
+    assert.ok((sugExercise.data.friendMessage?.conteudoTexto as string)?.length > 20);
+
+    const sugBook = await requestJson(baseUrl, '/api/chat/suggestion', {
+      method: 'POST',
+      token: tokenA,
+      body: { type: 'book' },
+    });
+    assert.strictEqual(sugBook.status, 201);
+    assert.strictEqual(sugBook.data.suggestionType, 'book');
+    assert.ok((sugBook.data.friendMessage?.conteudoTexto as string)?.length > 20);
+
+    const sugMusic = await requestJson(baseUrl, '/api/chat/suggestion', {
+      method: 'POST',
+      token: tokenA,
+      body: { type: 'music' },
+    });
+    assert.strictEqual(sugMusic.status, 201);
+    assert.strictEqual(sugMusic.data.suggestionType, 'music');
+    assert.ok((sugMusic.data.friendMessage?.conteudoTexto as string)?.length > 20);
+
+    const invalidSug = await requestJson(baseUrl, '/api/chat/suggestion', {
+      method: 'POST',
+      token: tokenA,
+      body: { type: 'invalid-type' },
+    });
+    assert.strictEqual(invalidSug.status, 400);
+
+    // Também valida persistência de múltiplos contatos de confiança
+    const multiContactsRes = await requestJson(baseUrl, '/preferences', {
+      method: 'PUT',
+      token: tokenA,
       body: {
-        tipo: 'TEXT',
-        conteudoTexto: 'Me sugere filmes, livros, músicas, exercícios ou uma caminhada para distrair a mente.',
-        criseRelacionada: true,
+        nomeAmigo: 'Bia',
+        generosMusicais: ['ambient', 'lofi'],
+        artistasPreferidos: ['Ludovico Einaudi'],
+        modoAleatorio: false,
+        contatosConfianca: [
+          {
+            id: 'c1',
+            nome: 'Mãe',
+            telefone: '11999991111',
+            parentesco: 'Família',
+            mensagemWhatsapp: 'Oi mãe, precisa falar um minuto.',
+          },
+          {
+            id: 'c2',
+            nome: 'Ana',
+            telefone: '11988882222',
+            parentesco: 'Amiga',
+          },
+        ],
       },
     });
-    assert.strictEqual(msgSuggestRes.status, 201);
-    const replyLower = (msgSuggestRes.data.friendMessage.conteudoTexto as string).toLowerCase();
-    assert.ok(
-      replyLower.includes('filme') &&
-        replyLower.includes('livro') &&
-        replyLower.includes('música') &&
-        replyLower.includes('exercício') &&
-        replyLower.includes('caminhada'),
-      'A resposta do amigo deve incluir sugestões práticas de filmes, livros, músicas, exercícios e caminhadas'
-    );
-    console.log('  ✔ Sugestões práticas de filmes, livros, músicas, exercícios e caminhadas validadas.');
+    assert.strictEqual(multiContactsRes.status, 200);
+    assert.strictEqual(multiContactsRes.data.preferences.contatosConfianca.length, 2);
+    console.log('  ✔ Sugestões sob demanda (Exercício, Livro, Música) e múltiplos contatos de confiança validados.');
 
     console.log('▶ [FUNCIONAL 6/8] Envio de áudio estilo WhatsApp...');
     const sampleAudioDataUri = 'data:audio/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwH/////////';

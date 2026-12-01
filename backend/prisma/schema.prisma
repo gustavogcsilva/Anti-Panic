@@ -41,6 +41,7 @@ model UserPreferences {
   modoAleatorio             Boolean  @default(false) @map("modo_aleatorio")
   contatoEmergenciaNome     String?  @map("contato_emergencia_nome") @db.VarChar(120)
   contatoEmergenciaTelefone String?  @map("contato_emergencia_telefone") @db.VarChar(32)
+  contatosConfianca         Json     @default("[]") @map("contatos_confianca")
   criadoEm                  DateTime @default(now()) @map("criado_em")
   atualizadoEm              DateTime @updatedAt @map("atualizado_em")
 

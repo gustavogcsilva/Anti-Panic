@@ -7,7 +7,9 @@ import type {
   ChatReportData,
   ChatTokenUsage,
   CuratedTrack,
+  OnDemandSuggestionType,
   RandomArtistTrackResponse,
+  TrustedContact,
   UserPreferences,
 } from '../types';
 
@@ -169,6 +171,7 @@ export const api = {
     modoAleatorio: boolean;
     contatoEmergenciaNome?: string | null;
     contatoEmergenciaTelefone?: string | null;
+    contatosConfianca?: TrustedContact[];
   }) =>
     request<{ preferences: UserPreferences }>('/preferences', {
       method: 'PUT',
@@ -255,6 +258,19 @@ export const api = {
     }>('/api/chat/sync', {
       method: 'POST',
       body: JSON.stringify({ messages }),
+    }),
+
+  requestChatSuggestion: (type: OnDemandSuggestionType) =>
+    request<{
+      friendName: string;
+      friendMessage: ChatMessage;
+      suggestionType: OnDemandSuggestionType;
+      tokenUsage?: ChatTokenUsage;
+      tokenWarning?: string | null;
+      aiUnavailable?: boolean;
+    }>('/api/chat/suggestion', {
+      method: 'POST',
+      body: JSON.stringify({ type }),
     }),
 
   getChatReportData: (filter?: { startDate?: string; endDate?: string }) => {

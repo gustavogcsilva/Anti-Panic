@@ -18,6 +18,10 @@ const syncMessagesSchema = z.object({
   messages: z.array(sendMessageSchema).min(1).max(25),
 });
 
+const suggestionSchema = z.object({
+  type: z.enum(['exercise', 'book', 'music']),
+});
+
 export class ChatController {
   public async getHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
@@ -107,6 +111,20 @@ export class ChatController {
 
       const result = await chatService.clearHistory(req.user.id);
       res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async requestSuggestion(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const { type } = suggestionSchema.parse(req.body);
+      const result = await chatService.generateOnDemandSuggestion(req.user.id, type);
+      res.status(201).json(result);
     } catch (error) {
       next(error);
     }
