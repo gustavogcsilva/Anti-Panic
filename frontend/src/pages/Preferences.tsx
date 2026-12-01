@@ -1,6 +1,7 @@
 import {
   Check,
   ContactRound,
+  Lock,
   Music2,
   Pencil,
   Phone,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ChatLockSettingsCard } from '../components/chat/ChatLockSettingsCard';
 import { TrustedContactsCard } from '../components/contacts/TrustedContactsCard';
 import { AppHeader } from '../components/layout/AppHeader';
 import { useAuth } from '../contexts/AuthContext';
@@ -739,6 +741,21 @@ export function Preferences() {
                 </div>
               </div>
             )}
+          </section>
+
+          {/* Seção 4: Acesso Opcional por Senha às Conversas */}
+          <section className="rounded-3xl border border-calm-100 bg-white p-5 shadow-sm">
+            <div className="flex items-center gap-2">
+              <Lock className="h-5 w-5 text-calm-700" />
+              <h2 className="text-base font-semibold text-slate-800">
+                4. Acesso às Conversas (Privacidade)
+              </h2>
+            </div>
+            <p className="mt-0.5 mb-3.5 text-xs text-slate-500">
+              Escolha se deseja acessar suas conversas diretamente (<strong>sem senha</strong>)
+              ou exigir uma senha antes de exibi-las (<strong>com senha</strong>).
+            </p>
+            <ChatLockSettingsCard userId={user?.id ?? 'anonymous'} />
           </section>
 
           {error && (

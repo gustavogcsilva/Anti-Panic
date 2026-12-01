@@ -8,9 +8,13 @@ import {
   ChevronUp,
   Clock,
   CloudOff,
+  Eye,
+  EyeOff,
   FileDown,
   HeartHandshake,
   Loader2,
+  Lock,
+  LockOpen,
   Music2,
   Pencil,
   Search,
@@ -33,6 +37,13 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { api } from '../../services/api';
 import {
+  getChatLockConfig,
+  isChatSessionUnlocked,
+  setChatSessionUnlocked,
+  verifyChatLockPassword,
+  type ChatLockConfig,
+} from '../../services/chatLockStore';
+import {
   buildOfflineFriendReply,
   buildOfflineOnDemandSuggestion,
   buildOfflineReportFromMessages,
@@ -47,6 +58,7 @@ import type { ChatMessage, OnDemandSuggestionType } from '../../types';
 import { ThemeToggleButton } from '../theme/ThemeToggleButton';
 import { AudioMessageBubble } from './AudioMessageBubble';
 import { AudioRecorderBar } from './AudioRecorderBar';
+import { ChatLockSettingsCard } from './ChatLockSettingsCard';
 
 interface FriendChatPanelProps {
   /** Indica se o chat foi aberto pelo Pop-up imediato do Botão de Pânico */
@@ -158,6 +170,55 @@ export function FriendChatPanel({
 
   // Botão flutuante "Ir para o final da conversa"
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+
+  // Acesso opcional por senha às conversas (com senha / sem senha)
+  const [chatLockConfig, setChatLockConfig] = useState<ChatLockConfig>(() =>
+    getChatLockConfig(userId)
+  );
+  const [isChatUnlocked, setIsChatUnlocked] = useState<boolean>(() =>
+    isChatSessionUnlocked(userId)
+  );
+  const [unlockInput, setUnlockInput] = useState('');
+  const [showUnlockPassword, setShowUnlockPassword] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [isVerifyingUnlock, setIsVerifyingUnlock] = useState(false);
+  const [isLockSettingsOpen, setIsLockSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    const cfg = getChatLockConfig(userId);
+    setChatLockConfig(cfg);
+    setIsChatUnlocked(isChatSessionUnlocked(userId));
+  }, [userId]);
+
+  const handleUnlockChat = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!unlockInput.trim()) {
+      setUnlockError('Digite a senha para acessar suas conversas.');
+      return;
+    }
+    setIsVerifyingUnlock(true);
+    setUnlockError(null);
+    try {
+      const ok = await verifyChatLockPassword(userId, unlockInput);
+      if (!ok) {
+        setUnlockError('Senha incorreta. Tente novamente.');
+        return;
+      }
+      setChatSessionUnlocked(userId, true);
+      setIsChatUnlocked(true);
+      setUnlockInput('');
+    } finally {
+      setIsVerifyingUnlock(false);
+    }
+  };
+
+  const handleLockChatNow = () => {
+    setChatSessionUnlocked(userId, false);
+    setIsChatUnlocked(false);
+    setIsLockSettingsOpen(false);
+    setUnlockInput('');
+    setUnlockError(null);
+  };
 
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -730,6 +791,100 @@ export function FriendChatPanel({
     return null;
   }, [messages]);
 
+  // Se a proteção por senha estiver ativada e a sessão ainda não foi desbloqueada,
+  // exige a digitação da senha antes de exibir qualquer conversa.
+  if (chatLockConfig.enabled && !isChatUnlocked) {
+    return (
+      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-3xl border border-calm-100 bg-white shadow-2xl">
+        <header className="flex items-center justify-between border-b border-calm-100 bg-gradient-to-r from-calm-700 to-calm-600 px-4 py-3 text-white">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/15">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold">Conversas protegidas</h2>
+              <p className="text-xs text-calm-100">
+                Acesso com senha ativado
+              </p>
+            </div>
+          </div>
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar janela de conversa"
+              className="rounded-xl bg-white/15 p-2 text-white transition hover:bg-white/25"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
+        </header>
+
+        <div className="flex flex-1 flex-col items-center justify-center bg-gradient-to-b from-calm-50/60 via-white to-calm-50/40 px-6 py-8">
+          <form
+            onSubmit={(e) => void handleUnlockChat(e)}
+            className="w-full max-w-sm space-y-4 rounded-3xl border border-calm-100 bg-white p-6 text-center shadow-lg"
+          >
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-calm-100 text-calm-700">
+              <Lock className="h-6 w-6" />
+            </div>
+
+            <div>
+              <h3 className="text-base font-bold text-slate-800">
+                Digite sua senha para abrir o chat
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Suas conversas com {friendName} estão protegidas. Informe a senha cadastrada
+                para continuar.
+              </p>
+            </div>
+
+            <div className="relative">
+              <input
+                type={showUnlockPassword ? 'text' : 'password'}
+                value={unlockInput}
+                onChange={(e) => {
+                  setUnlockInput(e.target.value);
+                  setUnlockError(null);
+                }}
+                autoFocus
+                placeholder="Digite a senha do chat..."
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50/80 py-2.5 pl-4 pr-10 text-sm text-slate-800 outline-none focus:border-calm-500 focus:bg-white focus:ring-2 focus:ring-calm-200"
+              />
+              <button
+                type="button"
+                onClick={() => setShowUnlockPassword((v) => !v)}
+                aria-label={showUnlockPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                {showUnlockPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+
+            {unlockError && (
+              <p role="alert" className="text-xs font-medium text-rose-600">
+                {unlockError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={isVerifyingUnlock}
+              className="w-full rounded-2xl bg-calm-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-calm-700 disabled:opacity-50"
+            >
+              {isVerifyingUnlock ? 'Verificando...' : 'Desbloquear conversas'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-3xl border border-calm-100 bg-white shadow-2xl">
       {/* Cabeçalho do Amigo */}
@@ -777,6 +932,32 @@ export function FriendChatPanel({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* Botão de Proteção por Senha (Com senha / Sem senha) */}
+            <button
+              type="button"
+              onClick={() => setIsLockSettingsOpen(true)}
+              title={
+                chatLockConfig.enabled
+                  ? 'Acesso com senha ativo — clique para gerenciar ou bloquear'
+                  : 'Configurar acesso por senha às conversas'
+              }
+              aria-label="Configurar proteção por senha das conversas"
+              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                chatLockConfig.enabled
+                  ? 'bg-emerald-400/25 text-emerald-100 hover:bg-emerald-400/35'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              {chatLockConfig.enabled ? (
+                <Lock className="h-4 w-4" />
+              ) : (
+                <LockOpen className="h-4 w-4" />
+              )}
+              <span className="hidden lg:inline">
+                {chatLockConfig.enabled ? 'Com senha' : 'Sem senha'}
+              </span>
+            </button>
+
             {/* Botão de Busca por Palavra-Chave */}
             <button
               type="button"
@@ -1213,6 +1394,66 @@ export function FriendChatPanel({
           )}
         </form>
       </footer>
+
+      {/* Modal de Configuração de Acesso por Senha (Com senha / Sem senha) */}
+      {isLockSettingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Configurar acesso por senha às conversas"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-calm-200 bg-white p-5 text-slate-800 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Lock className="h-5 w-5 text-calm-700" />
+                <h3 className="text-base font-bold text-slate-800">
+                  Acesso às Conversas
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLockSettingsOpen(false)}
+                aria-label="Fechar configurações de senha"
+                className="rounded-xl p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 mb-3.5 text-xs leading-relaxed text-slate-600">
+              Escolha se deseja abrir as conversas diretamente (<strong>sem senha</strong>) ou
+              exigir uma senha antes de exibir o histórico (<strong>com senha</strong>).
+            </p>
+
+            <ChatLockSettingsCard
+              userId={userId}
+              onConfigChange={(nextConfig) => {
+                setChatLockConfig(nextConfig);
+                if (!nextConfig.enabled) {
+                  setIsChatUnlocked(true);
+                }
+              }}
+            />
+
+            {chatLockConfig.enabled && (
+              <div className="mt-4 border-t border-slate-100 pt-3 flex items-center justify-between">
+                <span className="text-xs text-slate-500">
+                  Quer ocultar o chat agora mesmo?
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLockChatNow}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-900"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  Bloquear agora
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Modal de Filtro por Data para Exportação do Relatório PDF */}
       {isPdfModalOpen && (
