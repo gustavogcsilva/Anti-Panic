@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/ProtectedRoute';
 import { BackendColdStartBanner } from './components/common/BackendColdStartBanner';
-import { AuthProvider } from './contexts/AuthContext';
+import { OnboardingWizard } from './components/onboarding/OnboardingWizard';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { MusicPlayerProvider } from './contexts/MusicPlayerContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ForgotPassword } from './pages/ForgotPassword';
@@ -11,6 +13,32 @@ import { Login } from './pages/Login';
 import { Preferences } from './pages/Preferences';
 import { Register } from './pages/Register';
 import { ResetPassword } from './pages/ResetPassword';
+
+function OnboardingGate() {
+  const { isAuthenticated, isLoading, onboardingCompleted, user } = useAuth();
+  const [dismissedForUserId, setDismissedForUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setDismissedForUserId(null);
+    }
+  }, [isAuthenticated]);
+
+  const shouldOpen =
+    isAuthenticated &&
+    !isLoading &&
+    !onboardingCompleted &&
+    Boolean(user?.id) &&
+    dismissedForUserId !== user?.id;
+
+  return (
+    <OnboardingWizard
+      isOpen={shouldOpen}
+      onClose={() => setDismissedForUserId(user?.id ?? 'dismissed')}
+      onCompleted={() => setDismissedForUserId(user?.id ?? 'completed')}
+    />
+  );
+}
 
 export function App() {
   return (
@@ -77,6 +105,7 @@ export function App() {
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+          <OnboardingGate />
           <BackendColdStartBanner />
           </BrowserRouter>
         </MusicPlayerProvider>

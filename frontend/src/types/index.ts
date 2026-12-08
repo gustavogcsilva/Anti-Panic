@@ -21,12 +21,104 @@ export interface UserPreferences {
   hasPreferences?: boolean;
 }
 
+export type ScheduledActivityPeriod = 'MANHA' | 'TARDE' | 'NOITE';
+
+export interface ScheduledActivity {
+  activity: string;
+  period: ScheduledActivityPeriod;
+  time?: string;
+}
+
+export interface UserProfile {
+  id: string;
+  userId: string;
+  hobbiesAndInterests: string[];
+  currentMoment: string[];
+  currentMomentNote: string | null;
+  scheduledActivities: ScheduledActivity[];
+  onboardingCompleted: boolean;
+  criadoEm: string;
+  atualizadoEm: string;
+}
+
+export type NeuralNodeType = 'HABIT' | 'TRIGGER' | 'CRISIS' | 'SOLUTION' | 'MOOD_CHECK';
+export type NeuralRelationType =
+  | 'CAUSED_BY'
+  | 'PREVENTED_BY'
+  | 'RESOLVED_WITH'
+  | 'CORRELATED_WITH';
+
+export interface NeuralNode {
+  id: string;
+  userId: string;
+  type: NeuralNodeType;
+  label: string;
+  description: string | null;
+  intensity: number;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface NeuralEdge {
+  id: string;
+  userId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  relationType: NeuralRelationType;
+  weight: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NeuralGraphLink {
+  id: string;
+  source: string;
+  target: string;
+  relationType: NeuralRelationType;
+  weight: number;
+  createdAt: string;
+}
+
+export interface NeuralGraphResponse {
+  nodes: NeuralNode[];
+  edges: NeuralEdge[];
+  links: NeuralGraphLink[];
+  meta: {
+    totalNodes: number;
+    totalEdges: number;
+    countsByType: Record<NeuralNodeType, number>;
+    firstNodeAt: string | null;
+    lastNodeAt: string | null;
+  };
+}
+
+export interface CriticalRiskAlert {
+  criticalRisk: true;
+  reason: string;
+  recommendedAction: string;
+  emergencyNumbers: Array<{ label: string; number: string }>;
+  trustedContacts: TrustedContact[];
+}
+
+export interface AnalyzeSessionResponse {
+  analyzedMessagesCount: number;
+  usedFallback: boolean;
+  promptInjectionDetected: boolean;
+  sessionSummary: string;
+  criticalRisk: boolean;
+  criticalAlert: CriticalRiskAlert | null;
+  createdNodes: NeuralNode[];
+  upsertedEdges: NeuralEdge[];
+}
+
 export interface AuthUser {
   id: string;
   nome: string;
   email: string;
   dataNascimento: string;
   hasPreferences: boolean;
+  onboardingCompleted?: boolean;
+  profile?: UserProfile | null;
   preferences: UserPreferences | null;
 }
 

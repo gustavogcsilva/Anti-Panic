@@ -1,11 +1,12 @@
 import crypto from 'crypto';
-import { PrismaClient, UserPreferences } from '@prisma/client';
+import { PrismaClient, UserPreferences, UserProfile } from '@prisma/client';
 import { env } from '../config/env';
 import { AppError } from '../utils/appError';
 import { verifyCaptchaToken } from '../utils/captcha';
 import { comparePassword, hashPassword } from '../utils/hash';
 import { signAuthToken } from '../utils/jwt';
 import { EmailService } from './email.service';
+import { SerializedUserProfile, serializeUserProfile } from './onboarding.service';
 import { normalizeTrustedContacts, TrustedContact } from './preferences.service';
 
 export interface RegisterInput {
@@ -33,6 +34,8 @@ export interface SerializedUser {
   email: string;
   dataNascimento: string;
   hasPreferences: boolean;
+  onboardingCompleted: boolean;
+  profile: SerializedUserProfile | null;
   preferences: {
     nomeAmigo: string;
     temaNoturno: boolean;
@@ -66,13 +69,18 @@ function serializeUser(user: {
   email: string;
   dataNascimento: Date;
   preferences: UserPreferences | null;
+  profile?: UserProfile | null;
 }): SerializedUser {
+  const serializedProfile = serializeUserProfile(user.profile ?? null);
+
   return {
     id: user.id,
     nome: user.nome,
     email: user.email,
     dataNascimento: user.dataNascimento.toISOString().slice(0, 10),
     hasPreferences: hasConfiguredPreferences(user.preferences),
+    onboardingCompleted: Boolean(serializedProfile?.onboardingCompleted),
+    profile: serializedProfile,
     preferences: user.preferences
       ? {
           nomeAmigo: user.preferences.nomeAmigo || 'Amigo',
@@ -128,7 +136,7 @@ export class AuthService {
         senhaHash,
         dataNascimento: parsedBirthDate,
       },
-      include: { preferences: true },
+      include: { preferences: true, profile: true },
     });
 
     const token = signAuthToken({
@@ -151,7 +159,7 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
-      include: { preferences: true },
+      include: { preferences: true, profile: true },
     });
 
     if (!user) {
@@ -178,7 +186,7 @@ export class AuthService {
   public async getAuthenticatedUser(userId: string): Promise<SerializedUser> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: { preferences: true },
+      include: { preferences: true, profile: true },
     });
 
     if (!user) {

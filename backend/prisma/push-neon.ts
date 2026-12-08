@@ -132,6 +132,105 @@ BEGIN
             FOREIGN KEY ("session_id") REFERENCES "chat_sessions"("id") ON DELETE SET NULL ON UPDATE CASCADE;
     END IF;
 END $$;
+
+-- Fase 1: Perfil de Onboarding e Rede Neural de Bem-Estar
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'NeuralNodeType') THEN
+        CREATE TYPE "NeuralNodeType" AS ENUM ('HABIT', 'TRIGGER', 'CRISIS', 'SOLUTION', 'MOOD_CHECK');
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'NeuralRelationType') THEN
+        CREATE TYPE "NeuralRelationType" AS ENUM ('CAUSED_BY', 'PREVENTED_BY', 'RESOLVED_WITH', 'CORRELATED_WITH');
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS "user_profiles" (
+    "id" UUID NOT NULL,
+    "user_id" UUID NOT NULL,
+    "hobbies_and_interests" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+    "current_moment" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+    "current_moment_note" VARCHAR(500),
+    "scheduled_activities" JSONB NOT NULL DEFAULT '[]'::jsonb,
+    "onboarding_completed" BOOLEAN NOT NULL DEFAULT false,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "user_profiles_pkey" PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "neural_nodes" (
+    "id" UUID NOT NULL,
+    "user_id" UUID NOT NULL,
+    "type" "NeuralNodeType" NOT NULL,
+    "label" VARCHAR(160) NOT NULL,
+    "description" VARCHAR(500),
+    "intensity" INTEGER NOT NULL DEFAULT 5,
+    "metadata" JSONB NOT NULL DEFAULT '{}'::jsonb,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "neural_nodes_pkey" PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "neural_edges" (
+    "id" UUID NOT NULL,
+    "user_id" UUID NOT NULL,
+    "source_node_id" UUID NOT NULL,
+    "target_node_id" UUID NOT NULL,
+    "relation_type" "NeuralRelationType" NOT NULL,
+    "weight" DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "neural_edges_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "user_profiles_user_id_key" ON "user_profiles"("user_id");
+CREATE INDEX IF NOT EXISTS "neural_nodes_user_id_created_at_idx" ON "neural_nodes"("user_id", "created_at" ASC);
+CREATE INDEX IF NOT EXISTS "neural_nodes_user_id_type_idx" ON "neural_nodes"("user_id", "type");
+CREATE UNIQUE INDEX IF NOT EXISTS "neural_edges_user_id_source_node_id_target_node_id_relation_type_key"
+    ON "neural_edges"("user_id", "source_node_id", "target_node_id", "relation_type");
+CREATE INDEX IF NOT EXISTS "neural_edges_user_id_created_at_idx" ON "neural_edges"("user_id", "created_at" ASC);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'user_profiles_user_id_fkey'
+    ) THEN
+        ALTER TABLE "user_profiles"
+            ADD CONSTRAINT "user_profiles_user_id_fkey"
+            FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'neural_nodes_user_id_fkey'
+    ) THEN
+        ALTER TABLE "neural_nodes"
+            ADD CONSTRAINT "neural_nodes_user_id_fkey"
+            FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'neural_edges_user_id_fkey'
+    ) THEN
+        ALTER TABLE "neural_edges"
+            ADD CONSTRAINT "neural_edges_user_id_fkey"
+            FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'neural_edges_source_node_id_fkey'
+    ) THEN
+        ALTER TABLE "neural_edges"
+            ADD CONSTRAINT "neural_edges_source_node_id_fkey"
+            FOREIGN KEY ("source_node_id") REFERENCES "neural_nodes"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'neural_edges_target_node_id_fkey'
+    ) THEN
+        ALTER TABLE "neural_edges"
+            ADD CONSTRAINT "neural_edges_target_node_id_fkey"
+            FOREIGN KEY ("target_node_id") REFERENCES "neural_nodes"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+END $$;
 `;
 
 async function main() {

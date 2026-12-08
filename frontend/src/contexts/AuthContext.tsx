@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { AUTH_TOKEN_STORAGE_KEY, ApiError, api } from '../services/api';
-import type { AuthUser, UserPreferences } from '../types';
+import type { AuthUser, UserPreferences, UserProfile } from '../types';
 
 const AUTH_USER_SNAPSHOT_KEY = 'respira_auth_user_snapshot';
 
@@ -18,6 +18,7 @@ interface AuthContextValue {
   isLoading: boolean;
   isAuthenticated: boolean;
   hasPreferences: boolean;
+  onboardingCompleted: boolean;
   login: (payload: {
     email: string;
     senha: string;
@@ -33,6 +34,7 @@ interface AuthContextValue {
   logout: () => void;
   refreshUser: () => Promise<void>;
   updateLocalPreferences: (preferences: UserPreferences) => void;
+  updateLocalProfile: (profile: UserProfile) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -177,6 +179,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const updateLocalProfile = useCallback((profile: UserProfile) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updated: AuthUser = {
+        ...prev,
+        onboardingCompleted: profile.onboardingCompleted,
+        profile,
+      };
+      writeStoredUser(updated);
+      return updated;
+    });
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -184,13 +199,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       isAuthenticated: Boolean(token && user),
       hasPreferences: Boolean(user?.hasPreferences),
+      onboardingCompleted: Boolean(user?.onboardingCompleted ?? user?.profile?.onboardingCompleted),
       login,
       register,
       logout,
       refreshUser,
       updateLocalPreferences,
+      updateLocalProfile,
     }),
-    [user, token, isLoading, login, register, logout, refreshUser, updateLocalPreferences]
+    [
+      user,
+      token,
+      isLoading,
+      login,
+      register,
+      logout,
+      refreshUser,
+      updateLocalPreferences,
+      updateLocalProfile,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

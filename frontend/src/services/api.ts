@@ -1,4 +1,5 @@
 import type {
+  AnalyzeSessionResponse,
   AuthResponse,
   AuthUser,
   CaptchaChallenge,
@@ -7,10 +8,15 @@ import type {
   ChatReportData,
   ChatTokenUsage,
   CuratedTrack,
+  NeuralGraphResponse,
+  NeuralNode,
+  NeuralNodeType,
   OnDemandSuggestionType,
   RandomArtistTrackResponse,
+  ScheduledActivity,
   TrustedContact,
   UserPreferences,
+  UserProfile,
 } from '../types';
 
 export const API_BASE_URL =
@@ -282,5 +288,55 @@ export const api = {
       `/api/chat/report-data${qs ? `?${qs}` : ''}`,
       { method: 'GET' }
     );
+  },
+
+  getOnboarding: () =>
+    request<{ profile: UserProfile | null; onboardingCompleted: boolean }>('/api/onboarding', {
+      method: 'GET',
+    }),
+
+  saveOnboarding: (payload: {
+    hobbiesAndInterests: string[];
+    currentMoment: string[];
+    currentMomentNote?: string | null;
+    scheduledActivities: ScheduledActivity[];
+  }) =>
+    request<{
+      profile: UserProfile;
+      onboardingCompleted: boolean;
+      createdHabitNodes: NeuralNode[];
+    }>('/api/onboarding', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  analyzeNeuralSession: (payload?: {
+    sessionId?: string;
+    messages?: Array<{
+      remetente: 'USER' | 'FRIEND';
+      conteudoTexto: string;
+      criadoEm?: string;
+    }>;
+  }) =>
+    request<AnalyzeSessionResponse>('/api/neural/analyze-session', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getNeuralGraph: (filter?: {
+    days?: number;
+    from?: string;
+    to?: string;
+    type?: NeuralNodeType;
+  }) => {
+    const params = new URLSearchParams();
+    if (filter?.days) params.set('days', String(filter.days));
+    if (filter?.from) params.set('from', filter.from);
+    if (filter?.to) params.set('to', filter.to);
+    if (filter?.type) params.set('type', filter.type);
+    const qs = params.toString();
+    return request<NeuralGraphResponse>(`/api/neural/graph${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
   },
 };

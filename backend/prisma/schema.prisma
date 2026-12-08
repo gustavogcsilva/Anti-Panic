@@ -23,9 +23,12 @@ model User {
   atualizadoEm      DateTime         @updatedAt @map("atualizado_em")
 
   preferences       UserPreferences?
+  profile           UserProfile?
   panicLogs         PanicLog[]
   chatSessions      ChatSession[]
   chatMessages      ChatMessage[]
+  neuralNodes       NeuralNode[]
+  neuralEdges       NeuralEdge[]
 
   @@index([resetToken])
   @@map("users")
@@ -101,4 +104,73 @@ model PanicLog {
 
   @@index([userId, triggeredAt(sort: Desc)])
   @@map("panic_logs")
+}
+
+enum NeuralNodeType {
+  HABIT
+  TRIGGER
+  CRISIS
+  SOLUTION
+  MOOD_CHECK
+}
+
+enum NeuralRelationType {
+  CAUSED_BY
+  PREVENTED_BY
+  RESOLVED_WITH
+  CORRELATED_WITH
+}
+
+model UserProfile {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @unique @map("user_id") @db.Uuid
+  hobbiesAndInterests String[] @default([]) @map("hobbies_and_interests")
+  currentMoment       String[] @default([]) @map("current_moment")
+  currentMomentNote   String?  @map("current_moment_note") @db.VarChar(500)
+  scheduledActivities Json     @default("[]") @map("scheduled_activities")
+  onboardingCompleted Boolean  @default(false) @map("onboarding_completed")
+  criadoEm            DateTime @default(now()) @map("criado_em")
+  atualizadoEm        DateTime @updatedAt @map("atualizado_em")
+
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model NeuralNode {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String         @map("user_id") @db.Uuid
+  type          NeuralNodeType
+  label         String         @db.VarChar(160)
+  description   String?        @db.VarChar(500)
+  intensity     Int            @default(5)
+  metadata      Json           @default("{}")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  outgoingEdges NeuralEdge[]   @relation("NeuralEdgeSource")
+  incomingEdges NeuralEdge[]   @relation("NeuralEdgeTarget")
+
+  @@index([userId, createdAt(sort: Asc)])
+  @@index([userId, type])
+  @@map("neural_nodes")
+}
+
+model NeuralEdge {
+  id           String             @id @default(uuid()) @db.Uuid
+  userId       String             @map("user_id") @db.Uuid
+  sourceNodeId String             @map("source_node_id") @db.Uuid
+  targetNodeId String             @map("target_node_id") @db.Uuid
+  relationType NeuralRelationType @map("relation_type")
+  weight       Float              @default(1.0)
+  createdAt    DateTime           @default(now()) @map("created_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceNode   NeuralNode         @relation("NeuralEdgeSource", fields: [sourceNodeId], references: [id], onDelete: Cascade)
+  targetNode   NeuralNode         @relation("NeuralEdgeTarget", fields: [targetNodeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sourceNodeId, targetNodeId, relationType])
+  @@index([userId, createdAt(sort: Asc)])
+  @@map("neural_edges")
 }

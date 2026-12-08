@@ -3,6 +3,8 @@ import { authRouter } from './auth.routes';
 import { botRouter } from './bot.routes';
 import { chatRouter } from './chat.routes';
 import { musicRouter } from './music.routes';
+import { neuralRouter } from './neural.routes';
+import { onboardingRouter } from './onboarding.routes';
 import { panicLogRouter } from './panicLog.routes';
 import { preferencesRouter } from './preferences.routes';
 
@@ -19,5 +21,8 @@ router.use('/api/music', musicRouter);
 router.use('/logs', panicLogRouter);
 router.use('/chat', chatRouter);
 router.use('/api/chat', chatRouter);
+router.use('/api/onboarding', onboardingRouter);
+router.use('/api/users/onboarding', onboardingRouter);
+router.use('/api/neural', neuralRouter);
 
 export { router };

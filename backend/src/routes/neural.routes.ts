@@ -1,0 +1,35 @@
+import { Router } from 'express';
+import { NeuralController } from '../controllers/neural.controller';
+import { authMiddleware } from '../middlewares/auth.middleware';
+import { createRateLimiter } from '../middlewares/rateLimit.middleware';
+
+export function createNeuralRouter(controller = new NeuralController()): Router {
+  const neuralRouter = Router();
+
+  const analyzeRateLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 20,
+    message: 'Limite de análises de sessão atingido no momento. Aguarde alguns segundos.',
+  });
+
+  const graphRateLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 60,
+    message: 'Muitas consultas ao grafo em pouco tempo. Aguarde alguns segundos.',
+  });
+
+  neuralRouter.use(authMiddleware);
+
+  neuralRouter.post('/analyze-session', analyzeRateLimiter, (req, res, next) =>
+    controller.analyzeSession(req, res, next)
+  );
+  neuralRouter.get('/graph', graphRateLimiter, (req, res, next) =>
+    controller.getGraph(req, res, next)
+  );
+
+  return neuralRouter;
+}
+
+const neuralRouter = createNeuralRouter();
+
+export { neuralRouter };
