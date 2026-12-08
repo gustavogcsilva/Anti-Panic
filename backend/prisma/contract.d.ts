@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'728f52b79cbbdede0b8dacbe456b89e93ec45d5f20cf564d1bb16e923a277642'>;
+  StorageHashBase<'45265fdbfadff9a868f96874c9dd7667e3c4af9c43da2bc24afdceaf96dc1002'>;
 export type ExecutionHash =
   ExecutionHashBase<'14354c239995e50cb14ce6b2055a22e529635966a1f7483b77edeed67f1896b3'>;
 export type ProfileHash =
@@ -454,7 +454,9 @@ export namespace Models {
     currentMomentNote: FieldOutputTypes['public']['UserProfile']['currentMomentNote'];
     hobbiesAndInterests: FieldOutputTypes['public']['UserProfile']['hobbiesAndInterests'];
     id: FieldOutputTypes['public']['UserProfile']['id'];
+    locationPermissionEnabled: FieldOutputTypes['public']['UserProfile']['locationPermissionEnabled'];
     onboardingCompleted: FieldOutputTypes['public']['UserProfile']['onboardingCompleted'];
+    savedLocations: FieldOutputTypes['public']['UserProfile']['savedLocations'];
     scheduledActivities: FieldOutputTypes['public']['UserProfile']['scheduledActivities'];
     userId: FieldOutputTypes['public']['UserProfile']['userId'];
     user: public_User;
@@ -1168,6 +1170,16 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly location_permission_enabled: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
                 readonly onboarding_completed: {
                   readonly dataType: 'pg/bool';
                   readonly codecId: 'pg/bool@1';
@@ -1175,6 +1187,16 @@ type ContractBase = Omit<
                   readonly default: {
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly saved_locations: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/jsonb@1', readonly []>;
                   };
                   readonly many: false;
                 };
@@ -2122,9 +2144,17 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
               };
+              readonly locationPermissionEnabled: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly onboardingCompleted: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly savedLocations: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
               };
               readonly scheduledActivities: {
                 readonly nullable: false;
@@ -2156,7 +2186,11 @@ type ContractBase = Omit<
                 readonly currentMomentNote: { readonly column: 'current_moment_note' };
                 readonly hobbiesAndInterests: { readonly column: 'hobbies_and_interests' };
                 readonly id: { readonly column: 'id' };
+                readonly locationPermissionEnabled: {
+                  readonly column: 'location_permission_enabled';
+                };
                 readonly onboardingCompleted: { readonly column: 'onboarding_completed' };
+                readonly savedLocations: { readonly column: 'saved_locations' };
                 readonly scheduledActivities: { readonly column: 'scheduled_activities' };
                 readonly userId: { readonly column: 'user_id' };
               };

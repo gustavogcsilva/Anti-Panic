@@ -11,11 +11,16 @@ import { z } from 'zod';
 import { env } from '../config/env';
 import { AppError } from '../utils/appError';
 import {
+  formatApproxCoords,
+  isWithinGeofence,
+  normalizeSavedLocations,
+} from '../utils/geofence';
+import {
   detectPromptInjectionAttempt,
   sanitizeForUntrustedPrompt,
   sanitizePlainText,
 } from '../utils/sanitize';
-import { normalizeScheduledActivities } from './onboarding.service';
+import { normalizeScheduledActivities, ScheduledActivityPeriod } from './onboarding.service';
 import { normalizeTrustedContacts, TrustedContact } from './preferences.service';
 
 export interface SessionTranscriptMessage {
@@ -27,6 +32,40 @@ export interface SessionTranscriptMessage {
 export interface AnalyzeSessionInput {
   sessionId?: string;
   messages?: SessionTranscriptMessage[];
+}
+
+export interface LocationPingInput {
+  latitude: number;
+  longitude: number;
+  accuracy?: number;
+  timestamp?: string;
+}
+
+export interface AutocompleteRoutineInput {
+  referenceTime?: string;
+  confirmedActivities?: Array<{
+    activity: string;
+    period?: ScheduledActivityPeriod;
+    locationId?: string;
+  }>;
+}
+
+export interface LocationPingResult {
+  matchedLocations: Array<{
+    locationId: string;
+    name: string;
+    distanceMeters: number;
+    alreadyConfirmedToday: boolean;
+  }>;
+  createdNodes: NeuralNode[];
+  upsertedEdges: NeuralEdge[];
+}
+
+export interface AutocompleteRoutineResult {
+  dateKey: string;
+  createdNodes: NeuralNode[];
+  upsertedEdges: NeuralEdge[];
+  skippedAlreadyRegisteredCount: number;
 }
 
 export interface GetGraphOptions {
@@ -805,6 +844,411 @@ export class NeuralService {
         firstNodeAt: nodes[0]?.createdAt ?? null,
         lastNodeAt: nodes[nodes.length - 1]?.createdAt ?? null,
       },
+    };
+  }
+
+  private getLocalDateKey(date: Date): string {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  private getStartOfDay(date: Date): Date {
+    const start = new Date(date);
+    start.setHours(0, 0, 0, 0);
+    return start;
+  }
+
+  private isScheduledActivityDue(
+    activity: { period: ScheduledActivityPeriod; time?: string },
+    referenceDate: Date
+  ): boolean {
+    const currentMinutes = referenceDate.getHours() * 60 + referenceDate.getMinutes();
+
+    if (activity.time && /^\d{2}:\d{2}$/.test(activity.time)) {
+      const [h, m] = activity.time.split(':').map(Number);
+      return currentMinutes >= h * 60 + m;
+    }
+
+    if (activity.period === 'MANHA') return currentMinutes >= 6 * 60;
+    if (activity.period === 'TARDE') return currentMinutes >= 12 * 60;
+    return currentMinutes >= 18 * 60;
+  }
+
+  /**
+   * Recebe um ping de geolocalização do usuário autenticado, verifica proximidade (geofence)
+   * contra os locais salvos do próprio usuário e confirma presença automaticamente sem duplicar no dia.
+   */
+  public async recordLocationPing(
+    userId: string,
+    input: LocationPingInput
+  ): Promise<LocationPingResult> {
+    const profile = await this.prisma.userProfile.findUnique({
+      where: { userId },
+    });
+
+    if (!profile || !profile.locationPermissionEnabled) {
+      return {
+        matchedLocations: [],
+        createdNodes: [],
+        upsertedEdges: [],
+      };
+    }
+
+    const savedLocations = normalizeSavedLocations(profile.savedLocations);
+    if (savedLocations.length === 0) {
+      return {
+        matchedLocations: [],
+        createdNodes: [],
+        upsertedEdges: [],
+      };
+    }
+
+    const referenceDate =
+      input.timestamp && !Number.isNaN(new Date(input.timestamp).getTime())
+        ? new Date(input.timestamp)
+        : new Date();
+    const dateKey = this.getLocalDateKey(referenceDate);
+    const startOfDay = this.getStartOfDay(referenceDate);
+
+    const hits = savedLocations
+      .map((loc) => ({
+        location: loc,
+        ...isWithinGeofence(input.latitude, input.longitude, loc),
+      }))
+      .filter((item) => item.inside);
+
+    if (hits.length === 0) {
+      return {
+        matchedLocations: [],
+        createdNodes: [],
+        upsertedEdges: [],
+      };
+    }
+
+    const todaysHabits = await this.prisma.neuralNode.findMany({
+      where: {
+        userId,
+        type: 'HABIT',
+        createdAt: { gte: startOfDay },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+
+    const recentNodes = await this.prisma.neuralNode.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 1,
+    });
+    let lastAnchorNodeId: string | null = recentNodes[0]?.id ?? null;
+
+    const existingLocationIdsToday = new Set<string>();
+    const existingLabelsToday = new Set<string>();
+
+    for (const node of todaysHabits) {
+      existingLabelsToday.add(node.label.trim().toLowerCase());
+      const meta =
+        node.metadata && typeof node.metadata === 'object'
+          ? (node.metadata as Record<string, unknown>)
+          : {};
+      const metaLoc =
+        meta.location && typeof meta.location === 'object'
+          ? (meta.location as Record<string, unknown>)
+          : null;
+      if (metaLoc && typeof metaLoc.locationId === 'string') {
+        existingLocationIdsToday.add(metaLoc.locationId);
+      }
+    }
+
+    const matchedLocations: LocationPingResult['matchedLocations'] = [];
+    const createdNodes: NeuralNode[] = [];
+    const upsertedEdges: NeuralEdge[] = [];
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const hit of hits) {
+        const label = sanitizePlainText(
+          hit.location.activity || hit.location.name,
+          160
+        );
+        const alreadyConfirmedToday =
+          existingLocationIdsToday.has(hit.location.id) ||
+          existingLabelsToday.has(label.toLowerCase());
+
+        matchedLocations.push({
+          locationId: hit.location.id,
+          name: hit.location.name,
+          distanceMeters: hit.distanceMeters,
+          alreadyConfirmedToday,
+        });
+
+        if (alreadyConfirmedToday) continue;
+
+        const description = sanitizePlainText(
+          `Presença confirmada automaticamente em ${hit.location.name}${
+            hit.location.addressLabel ? ` (${hit.location.addressLabel})` : ''
+          }.`,
+          500
+        );
+
+        const created = await tx.neuralNode.create({
+          data: {
+            userId,
+            type: 'HABIT',
+            label,
+            description,
+            intensity: 8,
+            metadata: {
+              source: 'geofence_ping',
+              dateKey,
+              location: {
+                locationId: hit.location.id,
+                name: hit.location.name,
+                addressLabel: hit.location.addressLabel ?? null,
+                approxCoords: formatApproxCoords(
+                  hit.location.latitude,
+                  hit.location.longitude
+                ),
+                confirmedBy: 'geofence',
+                distanceMeters: hit.distanceMeters,
+              },
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        createdNodes.push(created);
+        existingLocationIdsToday.add(hit.location.id);
+        existingLabelsToday.add(label.toLowerCase());
+
+        if (lastAnchorNodeId && lastAnchorNodeId !== created.id) {
+          const edge = await tx.neuralEdge.upsert({
+            where: {
+              userId_sourceNodeId_targetNodeId_relationType: {
+                userId,
+                sourceNodeId: lastAnchorNodeId,
+                targetNodeId: created.id,
+                relationType: 'CORRELATED_WITH',
+              },
+            },
+            create: {
+              userId,
+              sourceNodeId: lastAnchorNodeId,
+              targetNodeId: created.id,
+              relationType: 'CORRELATED_WITH',
+              weight: 1.0,
+            },
+            update: {
+              weight: { increment: 0.5 },
+            },
+          });
+          upsertedEdges.push(edge);
+        }
+
+        lastAnchorNodeId = created.id;
+      }
+    });
+
+    return {
+      matchedLocations,
+      createdNodes,
+      upsertedEdges,
+    };
+  }
+
+  /**
+   * Autocompleta progressivamente a rede neural conforme os horários das atividades agendadas
+   * passam ao longo do dia ou quando o usuário confirma manualmente uma atividade.
+   */
+  public async autocompleteRoutine(
+    userId: string,
+    input: AutocompleteRoutineInput = {}
+  ): Promise<AutocompleteRoutineResult> {
+    const profile = await this.prisma.userProfile.findUnique({
+      where: { userId },
+    });
+
+    const referenceDate =
+      input.referenceTime && !Number.isNaN(new Date(input.referenceTime).getTime())
+        ? new Date(input.referenceTime)
+        : new Date();
+    const dateKey = this.getLocalDateKey(referenceDate);
+    const startOfDay = this.getStartOfDay(referenceDate);
+
+    if (!profile && (!input.confirmedActivities || input.confirmedActivities.length === 0)) {
+      return {
+        dateKey,
+        createdNodes: [],
+        upsertedEdges: [],
+        skippedAlreadyRegisteredCount: 0,
+      };
+    }
+
+    const scheduled = normalizeScheduledActivities(profile?.scheduledActivities ?? []);
+    const savedLocations = normalizeSavedLocations(profile?.savedLocations ?? []);
+
+    const dueActivities: Array<{
+      activity: string;
+      period: ScheduledActivityPeriod;
+      time?: string;
+      confirmedBy: 'schedule' | 'manual';
+      locationId?: string;
+    }> = [];
+
+    if (input.confirmedActivities && input.confirmedActivities.length > 0) {
+      for (const item of input.confirmedActivities) {
+        const cleanActivity = sanitizePlainText(item.activity, 120);
+        if (!cleanActivity) continue;
+        dueActivities.push({
+          activity: cleanActivity,
+          period: item.period ?? 'MANHA',
+          confirmedBy: 'manual',
+          locationId: item.locationId,
+        });
+      }
+    } else {
+      for (const item of scheduled) {
+        if (this.isScheduledActivityDue(item, referenceDate)) {
+          dueActivities.push({
+            activity: item.activity,
+            period: item.period,
+            time: item.time,
+            confirmedBy: 'schedule',
+          });
+        }
+      }
+    }
+
+    if (dueActivities.length === 0) {
+      return {
+        dateKey,
+        createdNodes: [],
+        upsertedEdges: [],
+        skippedAlreadyRegisteredCount: 0,
+      };
+    }
+
+    const todaysHabits = await this.prisma.neuralNode.findMany({
+      where: {
+        userId,
+        type: 'HABIT',
+        createdAt: { gte: startOfDay },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+
+    const existingLabelsToday = new Set(
+      todaysHabits.map((n) => n.label.trim().toLowerCase())
+    );
+
+    const recentNodes = await this.prisma.neuralNode.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 1,
+    });
+    let lastAnchorNodeId: string | null = recentNodes[0]?.id ?? null;
+
+    const createdNodes: NeuralNode[] = [];
+    const upsertedEdges: NeuralEdge[] = [];
+    let skippedAlreadyRegisteredCount = 0;
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const item of dueActivities) {
+        const key = item.activity.toLowerCase();
+        if (existingLabelsToday.has(key)) {
+          skippedAlreadyRegisteredCount += 1;
+          continue;
+        }
+
+        const matchedLocation =
+          (item.locationId
+            ? savedLocations.find((l) => l.id === item.locationId)
+            : undefined) ??
+          savedLocations.find(
+            (l) =>
+              l.activity?.toLowerCase() === key ||
+              key.includes(l.name.toLowerCase()) ||
+              l.name.toLowerCase().includes(key)
+          );
+
+        const metadata: Record<string, unknown> = {
+          source:
+            item.confirmedBy === 'manual' ? 'manual_routine_check' : 'progressive_autocomplete',
+          dateKey,
+          period: item.period,
+          time: item.time ?? null,
+        };
+
+        if (matchedLocation) {
+          metadata.location = {
+            locationId: matchedLocation.id,
+            name: matchedLocation.name,
+            addressLabel: matchedLocation.addressLabel ?? null,
+            approxCoords: formatApproxCoords(
+              matchedLocation.latitude,
+              matchedLocation.longitude
+            ),
+            confirmedBy: 'manual',
+          };
+        }
+
+        const description = sanitizePlainText(
+          item.confirmedBy === 'manual'
+            ? `Atividade de rotina confirmada manualmente (${item.period}).`
+            : `Atividade de rotina registrada progressivamente no turno ${item.period}${
+                item.time ? ` (${item.time})` : ''
+              }.`,
+          500
+        );
+
+        const created = await tx.neuralNode.create({
+          data: {
+            userId,
+            type: 'HABIT',
+            label: item.activity.slice(0, 160),
+            description,
+            intensity: 7,
+            metadata: metadata as Prisma.InputJsonValue,
+          },
+        });
+
+        createdNodes.push(created);
+        existingLabelsToday.add(key);
+
+        if (lastAnchorNodeId && lastAnchorNodeId !== created.id) {
+          const edge = await tx.neuralEdge.upsert({
+            where: {
+              userId_sourceNodeId_targetNodeId_relationType: {
+                userId,
+                sourceNodeId: lastAnchorNodeId,
+                targetNodeId: created.id,
+                relationType: 'CORRELATED_WITH',
+              },
+            },
+            create: {
+              userId,
+              sourceNodeId: lastAnchorNodeId,
+              targetNodeId: created.id,
+              relationType: 'CORRELATED_WITH',
+              weight: 1.0,
+            },
+            update: {
+              weight: { increment: 0.5 },
+            },
+          });
+          upsertedEdges.push(edge);
+        }
+
+        lastAnchorNodeId = created.id;
+      }
+    });
+
+    return {
+      dateKey,
+      createdNodes,
+      upsertedEdges,
+      skippedAlreadyRegisteredCount,
     };
   }
 }

@@ -29,6 +29,25 @@ export interface ScheduledActivity {
   time?: string;
 }
 
+export interface SavedLocation {
+  id: string;
+  name: string;
+  activity?: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  addressLabel?: string;
+}
+
+export interface NodeLocationMetadata {
+  locationId?: string;
+  name: string;
+  addressLabel?: string | null;
+  approxCoords?: string;
+  confirmedBy?: 'geofence' | 'manual';
+  distanceMeters?: number;
+}
+
 export interface UserProfile {
   id: string;
   userId: string;
@@ -36,6 +55,8 @@ export interface UserProfile {
   currentMoment: string[];
   currentMomentNote: string | null;
   scheduledActivities: ScheduledActivity[];
+  locationPermissionEnabled?: boolean;
+  savedLocations?: SavedLocation[];
   onboardingCompleted: boolean;
   criadoEm: string;
   atualizadoEm: string;

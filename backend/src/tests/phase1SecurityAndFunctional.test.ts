@@ -14,6 +14,7 @@ import { createNeuralRouter } from '../routes/neural.routes';
 import { createOnboardingRouter } from '../routes/onboarding.routes';
 import { NeuralService } from '../services/neural.service';
 import { OnboardingService } from '../services/onboarding.service';
+import { calculateDistanceMeters } from '../utils/geofence';
 import { signAuthToken } from '../utils/jwt';
 
 // ============================================================================
@@ -37,6 +38,8 @@ interface InMemoryProfile {
   currentMoment: string[];
   currentMomentNote: string | null;
   scheduledActivities: unknown;
+  locationPermissionEnabled: boolean;
+  savedLocations: unknown;
   onboardingCompleted: boolean;
   criadoEm: Date;
   atualizadoEm: Date;
@@ -110,6 +113,8 @@ function createInMemoryPrisma() {
           currentMoment: create.currentMoment,
           currentMomentNote: create.currentMomentNote ?? null,
           scheduledActivities: create.scheduledActivities ?? [],
+          locationPermissionEnabled: Boolean(create.locationPermissionEnabled),
+          savedLocations: create.savedLocations ?? [],
           onboardingCompleted: Boolean(create.onboardingCompleted),
           criadoEm: now,
           atualizadoEm: now,
@@ -333,7 +338,8 @@ async function runPhase1Suite() {
     // FRENTE 2: TESTES FUNCIONAIS
     // =========================================================================
 
-    console.log('▶ [FUNCIONAL 1/7] POST /api/onboarding cria perfil e nós HABIT iniciais...');
+    console.log('▶ [FUNCIONAL 1/9] POST /api/onboarding salva perfil + locais e mantém rede neural inicialmente em branco...');
+    const gymLocationId = 'loc-gym-1';
     const onboardingRes = await requestJson(baseUrl, '/api/onboarding', {
       method: 'POST',
       token: tokenA,
@@ -345,41 +351,108 @@ async function runPhase1Suite() {
           { activity: 'Caminhada na academia', period: 'MANHA', time: '07:00' },
           { activity: 'Leitura relaxante', period: 'NOITE', time: '22:00' },
         ],
+        locationPermissionEnabled: true,
+        savedLocations: [
+          {
+            id: gymLocationId,
+            name: 'Academia Respira Fit',
+            activity: 'Caminhada na academia',
+            latitude: -23.55052,
+            longitude: -46.633308,
+            radiusMeters: 150,
+            addressLabel: 'Av. Paulista, São Paulo',
+          },
+        ],
       },
     });
     assert.strictEqual(onboardingRes.status, 200);
     assert.strictEqual(onboardingRes.data.onboardingCompleted, true);
-    assert.strictEqual(onboardingRes.data.createdHabitNodes.length, 2);
-    assert.strictEqual(onboardingRes.data.createdHabitNodes[0].type, 'HABIT');
-    assert.strictEqual(onboardingRes.data.createdHabitNodes[0].label, 'Caminhada na academia');
-    const morningHabitNodeId = onboardingRes.data.createdHabitNodes[0].id as string;
+    assert.strictEqual(
+      onboardingRes.data.createdHabitNodes.length,
+      0,
+      'Rede neural deve iniciar em branco logo após o onboarding'
+    );
+    const emptyGraphAfterOnboarding = await requestJson(baseUrl, '/api/neural/graph', {
+      token: tokenA,
+    });
+    assert.strictEqual(emptyGraphAfterOnboarding.status, 200);
+    assert.strictEqual(emptyGraphAfterOnboarding.data.nodes.length, 0);
     passed += 1;
-    console.log('  ✔ Perfil salvo e 2 nós HABIT iniciais gerados automaticamente.');
+    console.log('  ✔ Perfil + local salvos e rede neural confirmada em branco no estado inicial.');
 
-    console.log('▶ [FUNCIONAL 2/7] PATCH /api/users/onboarding preserva idempotência de hábitos...');
-    const patchOnboardingRes = await requestJson(baseUrl, '/api/users/onboarding', {
-      method: 'PATCH',
+    console.log('▶ [FUNCIONAL 2/9] Geofence (Haversine) e confirmação automática sem duplicatas no mesmo dia...');
+    const distInside = calculateDistanceMeters(-23.55052, -46.633308, -23.5507, -46.6333);
+    assert.ok(distInside < 50, `Distância esperada < 50m, obtida ${distInside}m`);
+
+    // Ping fora do raio (~1km) -> 0 confirmações
+    const farPing = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
       token: tokenA,
       body: {
-        hobbiesAndInterests: ['Caminhar ao ar livre', 'Meditar'],
-        currentMoment: ['Ansiedade frequente'],
-        scheduledActivities: [
-          { activity: 'Caminhada na academia', period: 'MANHA', time: '07:00' },
-          { activity: 'Meditação guiada', period: 'TARDE', time: '16:00' },
-        ],
+        latitude: -23.5605,
+        longitude: -46.6333,
       },
     });
-    assert.strictEqual(patchOnboardingRes.status, 200);
-    assert.strictEqual(
-      patchOnboardingRes.data.createdHabitNodes.length,
-      1,
-      'Não deve duplicar o hábito "Caminhada na academia" já existente'
-    );
-    assert.strictEqual(patchOnboardingRes.data.createdHabitNodes[0].label, 'Meditação guiada');
-    passed += 1;
-    console.log('  ✔ Idempotência validada (nenhum hábito duplicado).');
+    assert.strictEqual(farPing.status, 200);
+    assert.strictEqual(farPing.data.createdNodes.length, 0);
 
-    console.log('▶ [FUNCIONAL 3/7] Validação Zod rejeita payload inválido no onboarding...');
+    // Ping dentro do raio (150m) -> confirma automaticamente na academia
+    const nearPing = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        latitude: -23.5507,
+        longitude: -46.6333,
+        accuracy: 15,
+      },
+    });
+    assert.strictEqual(nearPing.status, 200);
+    assert.strictEqual(nearPing.data.createdNodes.length, 1);
+    assert.strictEqual(nearPing.data.createdNodes[0].type, 'HABIT');
+    assert.strictEqual(nearPing.data.createdNodes[0].metadata.location.name, 'Academia Respira Fit');
+    assert.strictEqual(nearPing.data.createdNodes[0].metadata.location.confirmedBy, 'geofence');
+    assert.ok(nearPing.data.createdNodes[0].metadata.location.approxCoords);
+    const morningHabitNodeId = nearPing.data.createdNodes[0].id as string;
+
+    // Segundo ping no mesmo dia -> sem duplicata!
+    const duplicatePing = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        latitude: -23.5506,
+        longitude: -46.6333,
+      },
+    });
+    assert.strictEqual(duplicatePing.status, 200);
+    assert.strictEqual(duplicatePing.data.createdNodes.length, 0);
+    assert.strictEqual(duplicatePing.data.matchedLocations[0].alreadyConfirmedToday, true);
+    passed += 1;
+    console.log('  ✔ Geofence Haversine e deduplicação diária validados.');
+
+    console.log('▶ [FUNCIONAL 3/9] Autocompletar progressivo da rotina conforme o horário avança...');
+    // Às 22:30 do dia atual, "Caminhada na academia" já foi confirmada via GPS; deve autocompletar apenas "Leitura relaxante"
+    const lateTonight = new Date();
+    lateTonight.setHours(22, 30, 0, 0);
+    const autoCompleteRes = await requestJson(baseUrl, '/api/neural/autocomplete-routine', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        referenceTime: lateTonight.toISOString(),
+      },
+    });
+    assert.strictEqual(autoCompleteRes.status, 200);
+    assert.strictEqual(autoCompleteRes.data.createdNodes.length, 1);
+    assert.strictEqual(autoCompleteRes.data.createdNodes[0].label, 'Leitura relaxante');
+    assert.strictEqual(autoCompleteRes.data.skippedAlreadyRegisteredCount, 1);
+    assert.strictEqual(
+      autoCompleteRes.data.upsertedEdges.length,
+      1,
+      'Deve conectar o novo nó cronologicamente ao nó anterior do dia'
+    );
+    passed += 1;
+    console.log('  ✔ Autocompletar progressivo e conexão cronológica validados.');
+
+    console.log('▶ [FUNCIONAL 4/9] Validação Zod rejeita payload inválido no onboarding e geolocalização...');
     const invalidOnboarding = await requestJson(baseUrl, '/api/onboarding', {
       method: 'POST',
       token: tokenA,
@@ -391,8 +464,27 @@ async function runPhase1Suite() {
       },
     });
     assert.strictEqual(invalidOnboarding.status, 400);
+
+    const invalidLocationCoords = await requestJson(baseUrl, '/api/onboarding/locations', {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        locationPermissionEnabled: true,
+        savedLocations: [
+          { id: 'bad1', name: 'Inválido', latitude: 95, longitude: -200, radiusMeters: 99999 },
+        ],
+      },
+    });
+    assert.strictEqual(invalidLocationCoords.status, 400);
+
+    const invalidPingCoords = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: { latitude: 120, longitude: 10 },
+    });
+    assert.strictEqual(invalidPingCoords.status, 400);
     passed += 1;
-    console.log('  ✔ Payload fora do schema rejeitado com HTTP 400.');
+    console.log('  ✔ Payloads inválidos (onboarding, lat/lng e raio) rejeitados com HTTP 400.');
 
     console.log('▶ [FUNCIONAL 4/7] POST /api/neural/analyze-session com Gemini Structured Outputs...');
     nextGeminiResponsePayload = {
@@ -817,7 +909,48 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Corte de 200 nós (DoS) e neutralização de headers IDOR validados.');
 
-    console.log(`\n✅ TODOS OS ${passed}/14 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
+    console.log('▶ [APPSEC 8/8] Isolamento multi-tenant de geolocalização e XSS em nomes de locais...');
+    // Usuário B envia ping exatamente na academia do Usuário A -> NÃO pode confirmar nem vazar o local do Usuário A
+    const crossTenantPing = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenB,
+      body: {
+        latitude: -23.55052,
+        longitude: -46.633308,
+      },
+    });
+    assert.strictEqual(crossTenantPing.status, 200);
+    assert.strictEqual(crossTenantPing.data.matchedLocations.length, 0);
+    assert.strictEqual(crossTenantPing.data.createdNodes.length, 0);
+
+    // Usuário B salva local com payload XSS -> deve ser sanitizado
+    const xssLocRes = await requestJson(baseUrl, '/api/onboarding/locations', {
+      method: 'PATCH',
+      token: tokenB,
+      body: {
+        locationPermissionEnabled: true,
+        savedLocations: [
+          {
+            id: 'loc-xss',
+            name: '<script>alert(1)</script>Academia Segura',
+            activity: '<img src=x onerror=alert(1)>Treino',
+            latitude: -22.9068,
+            longitude: -43.1729,
+            radiusMeters: 150,
+            addressLabel: 'javascript:alert(1) Centro RJ',
+          },
+        ],
+      },
+    });
+    assert.strictEqual(xssLocRes.status, 200);
+    const xssLocStr = JSON.stringify(xssLocRes.data);
+    assert.ok(!/<script/i.test(xssLocStr));
+    assert.ok(!/onerror=/i.test(xssLocStr));
+    assert.ok(!/javascript:/i.test(xssLocStr));
+    passed += 1;
+    console.log('  ✔ Isolamento de geofence por userId e sanitização XSS em locais validados.');
+
+    console.log(`\n✅ TODOS OS ${passed}/16 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
   } finally {
     global.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

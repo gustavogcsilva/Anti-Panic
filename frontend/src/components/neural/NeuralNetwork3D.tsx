@@ -2,10 +2,12 @@ import {
   AlertCircle,
   Brain,
   Calendar,
+  CheckCircle2,
   Compass,
   Focus,
   Layers,
   List,
+  MapPin,
   MessageCircleHeart,
   RefreshCw,
   RotateCcw,
@@ -31,6 +33,7 @@ import {
   buildPredictiveInsight,
   computeNeural3DLayout,
   detectWebGLSupport,
+  extractNodeLocation,
   filterNodesByPeriod,
   formatNodeDateTime,
   formatShortDate,
@@ -102,6 +105,7 @@ function NodeDetailsContent({
     'Sem descrição adicional registrada para este momento.'
   );
   const dominantEmotion = toSafeDisplayText(node.metadata?.dominantEmotion);
+  const nodeLocation = useMemo(() => extractNodeLocation(node), [node]);
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -156,13 +160,51 @@ function NodeDetailsContent({
 
       {/* Descrição */}
       <div>
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
           Contexto
         </h4>
-        <p className="mt-1 break-words text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+        <p className="mt-1 break-words text-sm leading-relaxed text-slate-200">
           {safeDescription}
         </p>
       </div>
+
+      {/* Localização associada ao nó (quando presente) */}
+      {nodeLocation && (
+        <div
+          data-testid="neural-node-location"
+          className="rounded-xl border border-navy-600 bg-navy-800/90 p-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-calm-300">
+              <MapPin className="h-3.5 w-3.5 shrink-0" />
+              Localização Registrada
+            </span>
+            {nodeLocation.confirmedBy && (
+              <span className="rounded-full bg-emerald-950/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                {nodeLocation.confirmedBy === 'geofence'
+                  ? 'Confirmado via GPS'
+                  : 'Confirmado manualmente'}
+              </span>
+            )}
+          </div>
+          <p className="mt-1.5 break-words text-sm font-semibold text-slate-100">
+            {nodeLocation.name}
+          </p>
+          {nodeLocation.addressLabel && (
+            <p className="mt-0.5 break-words text-xs text-slate-300">
+              {nodeLocation.addressLabel}
+            </p>
+          )}
+          {nodeLocation.approxCoords && (
+            <p className="mt-1 text-[11px] text-slate-400">
+              Ref. aproximada: {nodeLocation.approxCoords}
+              {typeof nodeLocation.distanceMeters === 'number'
+                ? ` • ${nodeLocation.distanceMeters}m do ponto`
+                : ''}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Insight preditivo */}
       <div className="rounded-xl border border-calm-200 bg-calm-50/80 p-3 dark:border-calm-900 dark:bg-calm-950/40">
@@ -238,6 +280,7 @@ export function NeuralNetwork3D({
   const [timelineScrubIndex, setTimelineScrubIndex] = useState<number | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [hoverTooltip, setHoverTooltip] = useState<HoverTooltipState | null>(null);
+  const [isSyncingRoutine, setIsSyncingRoutine] = useState(false);
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const cameraFocusTargetRef = useRef<{
@@ -270,6 +313,18 @@ export function NeuralNetwork3D({
       void loadGraph();
     }
   }, [initialData, loadGraph]);
+
+  const handleSyncRoutineNow = useCallback(async () => {
+    setIsSyncingRoutine(true);
+    try {
+      await api.autocompleteRoutine({ referenceTime: new Date().toISOString() });
+      await loadGraph();
+    } catch {
+      // Mantém estado atual se offline
+    } finally {
+      setIsSyncingRoutine(false);
+    }
+  }, [loadGraph]);
 
   const allNodes = graphData?.nodes ?? [];
   const allEdges = graphData?.edges ?? [];
@@ -798,8 +853,19 @@ export function NeuralNetwork3D({
             })}
           </div>
 
-          {/* Controles de Câmera e Alternância 3D / Lista Acessível */}
+          {/* Controles de Câmera, Rotina e Alternância 3D / Lista Acessível */}
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleSyncRoutineNow()}
+              disabled={isSyncingRoutine}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-navy-600 bg-navy-800 px-3 py-2 text-xs font-semibold text-calm-200 transition hover:bg-navy-700 disabled:opacity-60"
+              title="Atualizar atividades da rotina de hoje na rede neural"
+            >
+              <CheckCircle2 className={`h-4 w-4 ${isSyncingRoutine ? 'animate-spin' : ''}`} />
+              <span>Sincronizar Rotina</span>
+            </button>
+
             {viewMode === '3d' && webglSupported && (
               <button
                 type="button"
@@ -879,7 +945,7 @@ export function NeuralNetwork3D({
               </button>
             </div>
           ) : viewMode === '3d' && webglSupported ? (
-            <div className="relative h-[56vh] min-h-[360px] w-full bg-gradient-to-br from-slate-950 via-slate-900 to-calm-950 sm:h-[62vh]">
+            <div className="relative h-[56vh] min-h-[360px] w-full bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 sm:h-[62vh]">
               <div
                 ref={canvasContainerRef}
                 data-testid="neural-3d-canvas"
@@ -887,7 +953,7 @@ export function NeuralNetwork3D({
               />
 
               {/* Dica sutil de gestos */}
-              <div className="pointer-events-none absolute left-3 top-3 rounded-xl bg-slate-950/70 px-3 py-1.5 text-[11px] font-medium text-calm-100 backdrop-blur-sm">
+              <div className="pointer-events-none absolute left-3 top-3 rounded-xl bg-navy-950/80 px-3 py-1.5 text-[11px] font-medium text-calm-200 backdrop-blur-sm">
                 Arraste para girar • Pinça/Scroll para zoom • Toque em um nó
               </div>
 
@@ -896,7 +962,7 @@ export function NeuralNetwork3D({
                 <div
                   role="tooltip"
                   data-testid="neural-3d-tooltip"
-                  className="pointer-events-none absolute z-20 max-w-[200px] rounded-xl border border-slate-700 bg-slate-900/95 px-3 py-2 text-left text-white shadow-xl backdrop-blur-md"
+                  className="pointer-events-none absolute z-20 max-w-[220px] rounded-xl border border-navy-600 bg-navy-950/95 px-3 py-2 text-left text-white shadow-xl backdrop-blur-md"
                   style={{ left: hoverTooltip.x, top: hoverTooltip.y }}
                 >
                   <p className="text-[10px] font-bold uppercase tracking-wider text-calm-300">
@@ -905,6 +971,12 @@ export function NeuralNetwork3D({
                   <p className="mt-0.5 truncate text-xs font-semibold">
                     {toSafeDisplayText(hoverTooltip.node.label)}
                   </p>
+                  {extractNodeLocation(hoverTooltip.node) && (
+                    <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-emerald-300">
+                      <MapPin className="h-3 w-3 shrink-0" />
+                      {extractNodeLocation(hoverTooltip.node)?.name}
+                    </p>
+                  )}
                   <p className="mt-0.5 text-[10px] text-slate-300">
                     Intensidade {hoverTooltip.node.intensity}/10 •{' '}
                     {formatShortDate(hoverTooltip.node.createdAt)}
@@ -949,9 +1021,20 @@ export function NeuralNetwork3D({
                             {formatNodeDateTime(node.createdAt)}
                           </span>
                         </div>
-                        <p className="break-words text-sm font-bold text-slate-900 dark:text-slate-100">
+                        <p className="break-words text-sm font-bold text-slate-100">
                           {toSafeDisplayText(node.label)}
                         </p>
+                        {extractNodeLocation(node) && (
+                          <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            <span>
+                              {extractNodeLocation(node)?.name}
+                              {extractNodeLocation(node)?.approxCoords
+                                ? ` (${extractNodeLocation(node)?.approxCoords})`
+                                : ''}
+                            </span>
+                          </p>
+                        )}
                         {node.description && (
                           <p className="line-clamp-2 break-words text-xs text-slate-600 dark:text-slate-300">
                             {toSafeDisplayText(node.description)}

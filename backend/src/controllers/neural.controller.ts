@@ -31,6 +31,41 @@ const getGraphQuerySchema = z
   })
   .strict();
 
+const locationPingSchema = z
+  .object({
+    latitude: z
+      .number()
+      .finite()
+      .min(-90, 'Latitude deve estar entre -90 e 90.')
+      .max(90, 'Latitude deve estar entre -90 e 90.'),
+    longitude: z
+      .number()
+      .finite()
+      .min(-180, 'Longitude deve estar entre -180 e 180.')
+      .max(180, 'Longitude deve estar entre -180 e 180.'),
+    accuracy: z.number().finite().min(0).max(10000).optional(),
+    timestamp: z.string().datetime().optional(),
+  })
+  .strict();
+
+const autocompleteRoutineSchema = z
+  .object({
+    referenceTime: z.string().datetime().optional(),
+    confirmedActivities: z
+      .array(
+        z
+          .object({
+            activity: z.string().trim().min(1).max(120),
+            period: z.enum(['MANHA', 'TARDE', 'NOITE']).optional(),
+            locationId: z.string().trim().min(1).max(64).optional(),
+          })
+          .strict()
+      )
+      .max(20)
+      .optional(),
+  })
+  .strict();
+
 export class NeuralController {
   constructor(private readonly neuralService = new NeuralService(prisma)) {}
 
@@ -66,6 +101,40 @@ export class NeuralController {
       });
 
       res.status(200).json(graph);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async locationPing(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const parsed = locationPingSchema.parse(req.body ?? {});
+      const result = await this.neuralService.recordLocationPing(req.user.id, parsed);
+
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async autocompleteRoutine(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const parsed = autocompleteRoutineSchema.parse(req.body ?? {});
+      const result = await this.neuralService.autocompleteRoutine(req.user.id, parsed);
+
+      res.status(200).json(result);
     } catch (error) {
       next(error);
     }

@@ -16,7 +16,12 @@ import {
 import { useState, type KeyboardEvent } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { ApiError, api } from '../../services/api';
-import type { ScheduledActivity, ScheduledActivityPeriod } from '../../types';
+import type {
+  SavedLocation,
+  ScheduledActivity,
+  ScheduledActivityPeriod,
+} from '../../types';
+import { SavedLocationsEditor } from '../location/SavedLocationsEditor';
 
 interface OnboardingWizardProps {
   isOpen: boolean;
@@ -100,13 +105,19 @@ export function OnboardingWizard({
   );
   const [momentNote, setMomentNote] = useState(user?.profile?.currentMomentNote ?? '');
 
-  // Passo 3: Atividades de rotina
+  // Passo 3: Atividades de rotina + locais de referência opcionais
   const [activities, setActivities] = useState<ScheduledActivity[]>(
     user?.profile?.scheduledActivities ?? []
   );
   const [activityName, setActivityName] = useState('');
   const [activityPeriod, setActivityPeriod] = useState<ScheduledActivityPeriod>('MANHA');
   const [activityTime, setActivityTime] = useState('07:30');
+  const [locationPermissionEnabled, setLocationPermissionEnabled] = useState<boolean>(
+    Boolean(user?.profile?.locationPermissionEnabled)
+  );
+  const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(
+    user?.profile?.savedLocations ?? []
+  );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -226,6 +237,8 @@ export function OnboardingWizard({
         currentMoment: selectedMoments,
         currentMomentNote: momentNote.trim() || null,
         scheduledActivities: finalActivities,
+        locationPermissionEnabled,
+        savedLocations,
       });
 
       updateLocalProfile(response.profile);
@@ -530,10 +543,18 @@ export function OnboardingWizard({
                   ))}
                 </ul>
               ) : (
-                <p className="text-center text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-center text-xs text-slate-400">
                   Nenhuma atividade adicionada ainda — você também pode concluir sem adicionar e configurar depois.
                 </p>
               )}
+
+              <SavedLocationsEditor
+                locationPermissionEnabled={locationPermissionEnabled}
+                onTogglePermission={setLocationPermissionEnabled}
+                savedLocations={savedLocations}
+                onChangeLocations={setSavedLocations}
+                suggestedActivity={activities[0]?.activity}
+              />
             </div>
           )}
 

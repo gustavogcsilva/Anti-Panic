@@ -33,7 +33,7 @@ function applyDomTheme(mode: ThemeMode): void {
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', mode === 'dark' ? '#0b131e' : '#0f766e');
+    metaTheme.setAttribute('content', mode === 'dark' ? '#060D1F' : '#0B152B');
   }
 }
 
@@ -46,7 +46,7 @@ function readInitialTheme(): ThemeMode {
   } catch {
     // Ignora
   }
-  return 'light';
+  return 'dark';
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {

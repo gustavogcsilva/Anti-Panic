@@ -13,7 +13,9 @@ import type {
   NeuralNodeType,
   OnDemandSuggestionType,
   RandomArtistTrackResponse,
+  SavedLocation,
   ScheduledActivity,
+  ScheduledActivityPeriod,
   TrustedContact,
   UserPreferences,
   UserProfile,
@@ -300,6 +302,8 @@ export const api = {
     currentMoment: string[];
     currentMomentNote?: string | null;
     scheduledActivities: ScheduledActivity[];
+    locationPermissionEnabled?: boolean;
+    savedLocations?: SavedLocation[];
   }) =>
     request<{
       profile: UserProfile;
@@ -308,6 +312,53 @@ export const api = {
     }>('/api/onboarding', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  updateOnboardingLocations: (payload: {
+    locationPermissionEnabled: boolean;
+    savedLocations: SavedLocation[];
+  }) =>
+    request<{ profile: UserProfile }>('/api/onboarding/locations', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  sendLocationPing: (payload: {
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+    timestamp?: string;
+  }) =>
+    request<{
+      matchedLocations: Array<{
+        locationId: string;
+        name: string;
+        distanceMeters: number;
+        alreadyConfirmedToday: boolean;
+      }>;
+      createdNodes: NeuralNode[];
+      upsertedEdges: Array<{ id: string }>;
+    }>('/api/neural/location-ping', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  autocompleteRoutine: (payload?: {
+    referenceTime?: string;
+    confirmedActivities?: Array<{
+      activity: string;
+      period?: ScheduledActivityPeriod;
+      locationId?: string;
+    }>;
+  }) =>
+    request<{
+      dateKey: string;
+      createdNodes: NeuralNode[];
+      upsertedEdges: Array<{ id: string }>;
+      skippedAlreadyRegisteredCount: number;
+    }>('/api/neural/autocomplete-routine', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
     }),
 
   analyzeNeuralSession: (payload?: {

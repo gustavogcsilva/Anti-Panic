@@ -18,6 +18,9 @@ export function createOnboardingRouter(controller = new OnboardingController()):
   onboardingRouter.get('/', (req, res, next) => controller.get(req, res, next));
   onboardingRouter.post('/', (req, res, next) => controller.save(req, res, next));
   onboardingRouter.patch('/', (req, res, next) => controller.save(req, res, next));
+  onboardingRouter.patch('/locations', (req, res, next) =>
+    controller.updateLocations(req, res, next)
+  );
 
   return onboardingRouter;
 }

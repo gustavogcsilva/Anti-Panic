@@ -18,10 +18,11 @@ import { useNavigate } from 'react-router-dom';
 import { ChatLockSettingsCard } from '../components/chat/ChatLockSettingsCard';
 import { TrustedContactsCard } from '../components/contacts/TrustedContactsCard';
 import { AppHeader } from '../components/layout/AppHeader';
+import { SavedLocationsEditor } from '../components/location/SavedLocationsEditor';
 import { useAuth } from '../contexts/AuthContext';
 import { ApiError, api } from '../services/api';
 import { prefetchOfflineTracks } from '../services/audioCache';
-import type { TrustedContact } from '../types';
+import type { SavedLocation, TrustedContact } from '../types';
 import {
   formatBrazilianPhoneInput,
   normalizeBrazilianPhoneForWhatsApp,
@@ -65,8 +66,17 @@ function buildInitialContacts(prefs?: {
 }
 
 export function Preferences() {
-  const { user, token, updateLocalPreferences } = useAuth();
+  const { user, token, updateLocalPreferences, updateLocalProfile } = useAuth();
   const navigate = useNavigate();
+
+  const [locationPermissionEnabled, setLocationPermissionEnabled] = useState<boolean>(
+    Boolean(user?.profile?.locationPermissionEnabled)
+  );
+  const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(
+    user?.profile?.savedLocations ?? []
+  );
+  const [isSavingLocations, setIsSavingLocations] = useState(false);
+  const [locationsNotice, setLocationsNotice] = useState<string | null>(null);
 
   const [nomeAmigo, setNomeAmigo] = useState<string>(
     user?.preferences?.nomeAmigo ?? 'Amigo'
@@ -756,6 +766,49 @@ export function Preferences() {
               ou exigir uma senha antes de exibi-las (<strong>com senha</strong>).
             </p>
             <ChatLockSettingsCard userId={user?.id ?? 'anonymous'} />
+          </section>
+
+          {/* Seção 5: Geolocalização e Locais de Referência (Geofence) */}
+          <section className="rounded-3xl border border-calm-100 bg-white p-5 shadow-sm">
+            <h2 className="mb-3 text-base font-semibold text-slate-800">
+              5. Locais de Bem-Estar e Geofence (Opcional)
+            </h2>
+            <SavedLocationsEditor
+              locationPermissionEnabled={locationPermissionEnabled}
+              onTogglePermission={setLocationPermissionEnabled}
+              savedLocations={savedLocations}
+              onChangeLocations={setSavedLocations}
+            />
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              {locationsNotice ? (
+                <p className="text-xs font-medium text-emerald-400">{locationsNotice}</p>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                disabled={isSavingLocations}
+                onClick={async () => {
+                  setIsSavingLocations(true);
+                  setLocationsNotice(null);
+                  try {
+                    const res = await api.updateOnboardingLocations({
+                      locationPermissionEnabled,
+                      savedLocations,
+                    });
+                    updateLocalProfile(res.profile);
+                    setLocationsNotice('Locais e permissão de localização salvos!');
+                  } catch {
+                    setLocationsNotice('Não foi possível salvar os locais agora.');
+                  } finally {
+                    setIsSavingLocations(false);
+                  }
+                }}
+                className="min-h-[44px] rounded-xl bg-calm-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-calm-500 disabled:opacity-60"
+              >
+                {isSavingLocations ? 'Salvando locais...' : 'Salvar locais de referência'}
+              </button>
+            </div>
           </section>
 
           {error && (

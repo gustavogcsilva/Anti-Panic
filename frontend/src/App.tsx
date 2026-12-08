@@ -6,6 +6,7 @@ import { OnboardingWizard } from './components/onboarding/OnboardingWizard';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { MusicPlayerProvider } from './contexts/MusicPlayerContext';
 import { ThemeProvider } from './contexts/ThemeContext';
+import { useGeofenceSync } from './hooks/useGeofenceSync';
 import { ForgotPassword } from './pages/ForgotPassword';
 import { Chat } from './pages/Chat';
 import { Home } from './pages/Home';
@@ -18,6 +19,8 @@ import { ResetPassword } from './pages/ResetPassword';
 function OnboardingGate() {
   const { isAuthenticated, isLoading, onboardingCompleted, user } = useAuth();
   const [dismissedForUserId, setDismissedForUserId] = useState<string | null>(null);
+
+  useGeofenceSync();
 
   useEffect(() => {
     if (!isAuthenticated) {

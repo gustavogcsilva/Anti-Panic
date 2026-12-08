@@ -18,6 +18,12 @@ export function createNeuralRouter(controller = new NeuralController()): Router 
     message: 'Muitas consultas ao grafo em pouco tempo. Aguarde alguns segundos.',
   });
 
+  const pingRateLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 30,
+    message: 'Muitos pings de localização/rotina em pouco tempo. Aguarde alguns segundos.',
+  });
+
   neuralRouter.use(authMiddleware);
 
   neuralRouter.post('/analyze-session', analyzeRateLimiter, (req, res, next) =>
@@ -25,6 +31,12 @@ export function createNeuralRouter(controller = new NeuralController()): Router 
   );
   neuralRouter.get('/graph', graphRateLimiter, (req, res, next) =>
     controller.getGraph(req, res, next)
+  );
+  neuralRouter.post('/location-ping', pingRateLimiter, (req, res, next) =>
+    controller.locationPing(req, res, next)
+  );
+  neuralRouter.post('/autocomplete-routine', pingRateLimiter, (req, res, next) =>
+    controller.autocompleteRoutine(req, res, next)
   );
 
   return neuralRouter;

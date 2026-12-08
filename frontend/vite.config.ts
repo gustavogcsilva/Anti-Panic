@@ -18,8 +18,8 @@ export default defineConfig({
         short_name: 'Respira',
         description:
           'Botão de pânico sensorial com áudio acolhedor offline, vibração calmante e guia de respiração.',
-        theme_color: '#0f766e',
-        background_color: '#f0fdfa',
+        theme_color: '#060D1F',
+        background_color: '#060D1F',
         display: 'standalone',
         orientation: 'portrait',
         scope: '/',

@@ -1,5 +1,6 @@
 import { NeuralNode, Prisma, PrismaClient, UserProfile } from '@prisma/client';
 import { AppError } from '../utils/appError';
+import { normalizeSavedLocations, SavedLocation } from '../utils/geofence';
 import { sanitizePlainText, sanitizeStringArray } from '../utils/sanitize';
 
 export type ScheduledActivityPeriod = 'MANHA' | 'TARDE' | 'NOITE';
@@ -15,6 +16,13 @@ export interface SaveOnboardingInput {
   currentMoment: string[];
   currentMomentNote?: string | null;
   scheduledActivities: ScheduledActivity[];
+  locationPermissionEnabled?: boolean;
+  savedLocations?: SavedLocation[];
+}
+
+export interface UpdateLocationsInput {
+  locationPermissionEnabled: boolean;
+  savedLocations: SavedLocation[];
 }
 
 export interface SerializedUserProfile {
@@ -24,18 +32,14 @@ export interface SerializedUserProfile {
   currentMoment: string[];
   currentMomentNote: string | null;
   scheduledActivities: ScheduledActivity[];
+  locationPermissionEnabled: boolean;
+  savedLocations: SavedLocation[];
   onboardingCompleted: boolean;
   criadoEm: string;
   atualizadoEm: string;
 }
 
 const VALID_PERIODS: ReadonlySet<ScheduledActivityPeriod> = new Set(['MANHA', 'TARDE', 'NOITE']);
-
-const PERIOD_LABELS: Record<ScheduledActivityPeriod, string> = {
-  MANHA: 'Manhã',
-  TARDE: 'Tarde',
-  NOITE: 'Noite',
-};
 
 export function normalizeScheduledActivities(raw: unknown): ScheduledActivity[] {
   if (!Array.isArray(raw)) return [];
@@ -83,6 +87,8 @@ export function serializeUserProfile(profile: UserProfile | null): SerializedUse
     currentMoment: profile.currentMoment,
     currentMomentNote: profile.currentMomentNote,
     scheduledActivities: normalizeScheduledActivities(profile.scheduledActivities),
+    locationPermissionEnabled: Boolean(profile.locationPermissionEnabled),
+    savedLocations: normalizeSavedLocations(profile.savedLocations),
     onboardingCompleted: profile.onboardingCompleted,
     criadoEm: profile.criadoEm.toISOString(),
     atualizadoEm: profile.atualizadoEm.toISOString(),
@@ -100,6 +106,11 @@ export class OnboardingService {
     return serializeUserProfile(profile);
   }
 
+  /**
+   * Salva o perfil inicial e a rotina do usuário.
+   * Por design, a rede neural inicia EM BRANCO (não pré-popula nós no onboarding);
+   * os nós são preenchidos progressivamente conforme as atividades ocorrem ou são confirmadas.
+   */
   public async saveOnboarding(
     userId: string,
     input: SaveOnboardingInput
@@ -121,91 +132,84 @@ export class OnboardingService {
     const sanitizedNote = sanitizePlainText(input.currentMomentNote, 500);
     const currentMomentNote = sanitizedNote || null;
     const scheduledActivities = normalizeScheduledActivities(input.scheduledActivities ?? []);
+    const locationPermissionEnabled = Boolean(input.locationPermissionEnabled);
+    const savedLocations = normalizeSavedLocations(input.savedLocations ?? []);
 
-    const { profile, createdHabitNodes } = await this.prisma.$transaction(async (tx) => {
-      const savedProfile = await tx.userProfile.upsert({
-        where: { userId },
-        create: {
-          userId,
-          hobbiesAndInterests,
-          currentMoment,
-          currentMomentNote,
-          scheduledActivities: scheduledActivities as unknown as Prisma.InputJsonValue,
-          onboardingCompleted: true,
-        },
-        update: {
-          hobbiesAndInterests,
-          currentMoment,
-          currentMomentNote,
-          scheduledActivities: scheduledActivities as unknown as Prisma.InputJsonValue,
-          onboardingCompleted: true,
-        },
-      });
-
-      const existingHabits = await tx.neuralNode.findMany({
-        where: {
-          userId,
-          type: 'HABIT',
-        },
-        select: {
-          label: true,
-          metadata: true,
-        },
-      });
-
-      const existingKeys = new Set(
-        existingHabits.map((node) => {
-          const meta =
-            node.metadata && typeof node.metadata === 'object'
-              ? (node.metadata as Record<string, unknown>)
-              : {};
-          const period = typeof meta.period === 'string' ? meta.period.toUpperCase() : '';
-          return `${node.label.trim().toLowerCase()}|${period}`;
-        })
-      );
-
-      const newHabitNodes: NeuralNode[] = [];
-
-      for (const item of scheduledActivities) {
-        const key = `${item.activity.toLowerCase()}|${item.period}`;
-        if (existingKeys.has(key)) continue;
-
-        const periodLabel = PERIOD_LABELS[item.period];
-        const scheduleText = item.time
-          ? `${periodLabel} às ${item.time}`
-          : `Período: ${periodLabel}`;
-
-        const created = await tx.neuralNode.create({
-          data: {
-            userId,
-            type: 'HABIT',
-            label: item.activity.slice(0, 160),
-            description: `Atividade de bem-estar cadastrada na rotina (${scheduleText}).`,
-            intensity: 7,
-            metadata: {
-              source: 'onboarding',
-              activity: item.activity,
-              period: item.period,
-              time: item.time ?? null,
-            } as Prisma.InputJsonValue,
-          },
-        });
-
-        existingKeys.add(key);
-        newHabitNodes.push(created);
-      }
-
-      return { profile: savedProfile, createdHabitNodes: newHabitNodes };
+    const savedProfile = await this.prisma.userProfile.upsert({
+      where: { userId },
+      create: {
+        userId,
+        hobbiesAndInterests,
+        currentMoment,
+        currentMomentNote,
+        scheduledActivities: scheduledActivities as unknown as Prisma.InputJsonValue,
+        locationPermissionEnabled,
+        savedLocations: savedLocations as unknown as Prisma.InputJsonValue,
+        onboardingCompleted: true,
+      },
+      update: {
+        hobbiesAndInterests,
+        currentMoment,
+        currentMomentNote,
+        scheduledActivities: scheduledActivities as unknown as Prisma.InputJsonValue,
+        ...(input.locationPermissionEnabled !== undefined
+          ? { locationPermissionEnabled }
+          : {}),
+        ...(input.savedLocations !== undefined
+          ? { savedLocations: savedLocations as unknown as Prisma.InputJsonValue }
+          : {}),
+        onboardingCompleted: true,
+      },
     });
 
-    const serialized = serializeUserProfile(profile);
+    const serialized = serializeUserProfile(savedProfile);
     if (!serialized) {
       throw new AppError('Não foi possível salvar o perfil inicial.', 500);
     }
 
     return {
       profile: serialized,
-      createdHabitNodes,
+      createdHabitNodes: [],
     };
+  }
+
+  public async updateLocations(
+    userId: string,
+    input: UpdateLocationsInput
+  ): Promise<SerializedUserProfile> {
+    const userExists = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true },
+    });
+
+    if (!userExists) {
+      throw new AppError('Usuário não encontrado.', 404);
+    }
+
+    const savedLocations = normalizeSavedLocations(input.savedLocations ?? []);
+
+    const savedProfile = await this.prisma.userProfile.upsert({
+      where: { userId },
+      create: {
+        userId,
+        hobbiesAndInterests: [],
+        currentMoment: [],
+        scheduledActivities: [] as unknown as Prisma.InputJsonValue,
+        locationPermissionEnabled: Boolean(input.locationPermissionEnabled),
+        savedLocations: savedLocations as unknown as Prisma.InputJsonValue,
+        onboardingCompleted: false,
+      },
+      update: {
+        locationPermissionEnabled: Boolean(input.locationPermissionEnabled),
+        savedLocations: savedLocations as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    const serialized = serializeUserProfile(savedProfile);
+    if (!serialized) {
+      throw new AppError('Não foi possível atualizar locais de referência.', 500);
+    }
+
+    return serialized;
   }
 }

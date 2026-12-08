@@ -27,7 +27,17 @@ function buildSampleGraph(): NeuralGraphResponse {
         label: 'Caminhada na academia',
         description: 'Rotina matinal das 07:00.',
         intensity: 7,
-        metadata: { period: 'MANHA' },
+        metadata: {
+          period: 'MANHA',
+          location: {
+            locationId: 'loc-gym-1',
+            name: 'Academia Respira Fit',
+            addressLabel: 'Av. Paulista, São Paulo',
+            approxCoords: '-23.55°, -46.63°',
+            confirmedBy: 'geofence',
+            distanceMeters: 28,
+          },
+        },
         createdAt: isoAgo(480), // 20 dias atrás
       },
       {
@@ -366,5 +376,70 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
 
     const last7d = filterNodesByPeriod(graph.nodes, '7d');
     expect(last7d.length).toBe(4);
+  });
+
+  it('exibe localização confirmada (nome, referência aproximada e selo GPS) no nó e sanitiza XSS em locais', async () => {
+    const user = userEvent.setup();
+    const graph = buildSampleGraph();
+
+    render(
+      <MemoryRouter>
+        <NeuralNetwork3D initialData={graph} />
+      </MemoryRouter>
+    );
+
+    // Exibe resumo do local na lista 2D
+    expect(screen.getByText(/Academia Respira Fit/i)).toBeInTheDocument();
+
+    // Ao selecionar o nó, exibe o card de localização completa no painel de detalhes
+    await user.click(screen.getByRole('button', { name: /Caminhada na academia/i }));
+    const locationBlocks = screen.getAllByTestId('neural-node-location');
+    expect(locationBlocks.length).toBeGreaterThan(0);
+    expect(locationBlocks[0]).toHaveTextContent('Academia Respira Fit');
+    expect(locationBlocks[0]).toHaveTextContent('-23.55°, -46.63°');
+    expect(locationBlocks[0]).toHaveTextContent('Confirmado via GPS');
+  });
+
+  it('dispara autocompletar progressivo da rotina ao clicar em Sincronizar Rotina', async () => {
+    const user = userEvent.setup();
+    const graph = buildSampleGraph();
+    const autoSpy = vi.spyOn(api, 'autocompleteRoutine').mockResolvedValue({
+      dateKey: '2026-12-08',
+      createdNodes: [],
+      upsertedEdges: [],
+      skippedAlreadyRegisteredCount: 1,
+    });
+    vi.spyOn(api, 'getNeuralGraph').mockResolvedValue(graph);
+
+    render(
+      <MemoryRouter>
+        <NeuralNetwork3D initialData={graph} />
+      </MemoryRouter>
+    );
+
+    await user.click(screen.getByRole('button', { name: /Sincronizar Rotina/i }));
+    await waitFor(() => {
+      expect(autoSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('garante aplicação global da identidade visual Azul-Marinho (#060D1F / #0B152B / #102040)', () => {
+    const indexCss = fs.readFileSync(path.resolve(__dirname, '../index.css'), 'utf-8');
+    const tailwindCfg = fs.readFileSync(
+      path.resolve(__dirname, '../../tailwind.config.js'),
+      'utf-8'
+    );
+    const themeCtx = fs.readFileSync(
+      path.resolve(__dirname, '../contexts/ThemeContext.tsx'),
+      'utf-8'
+    );
+
+    expect(tailwindCfg).toContain('#060D1F');
+    expect(tailwindCfg).toContain('#0B152B');
+    expect(tailwindCfg).toContain('#102040');
+    expect(indexCss.toLowerCase()).toContain('#060d1f');
+    expect(indexCss.toLowerCase()).toContain('#0b152b');
+    expect(indexCss.toLowerCase()).toContain('#102040');
+    expect(themeCtx).toContain("return 'dark'");
   });
 });

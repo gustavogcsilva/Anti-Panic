@@ -1213,10 +1213,24 @@
                   "kind": "scalar"
                 }
               },
+              "locationPermissionEnabled": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "onboardingCompleted": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "savedLocations": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/jsonb@1",
                   "kind": "scalar"
                 }
               },
@@ -1273,8 +1287,14 @@
                 "id": {
                   "column": "id"
                 },
+                "locationPermissionEnabled": {
+                  "column": "location_permission_enabled"
+                },
                 "onboardingCompleted": {
                   "column": "onboarding_completed"
+                },
+                "savedLocations": {
+                  "column": "saved_locations"
                 },
                 "scheduledActivities": {
                   "column": "scheduled_activities"
@@ -2149,12 +2169,30 @@
                   "dataType": "pg/uuid",
                   "nullable": false
                 },
+                "location_permission_enabled": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "onboarding_completed": {
                   "codecId": "pg/bool@1",
                   "dataType": "pg/bool",
                   "default": {
                     "kind": "literal",
                     "value": false
+                  },
+                  "nullable": false
+                },
+                "saved_locations": {
+                  "codecId": "pg/jsonb@1",
+                  "dataType": "pg/jsonb",
+                  "default": {
+                    "kind": "literal",
+                    "value": []
                   },
                   "nullable": false
                 },
@@ -2333,7 +2371,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "728f52b79cbbdede0b8dacbe456b89e93ec45d5f20cf564d1bb16e923a277642"
+    "storageHash": "45265fdbfadff9a868f96874c9dd7667e3c4af9c43da2bc24afdceaf96dc1002"
   },
   "execution": {
     "executionHash": "14354c239995e50cb14ce6b2055a22e529635966a1f7483b77edeed67f1896b3",

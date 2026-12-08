@@ -122,17 +122,19 @@ enum NeuralRelationType {
 }
 
 model UserProfile {
-  id                  String   @id @default(uuid()) @db.Uuid
-  userId              String   @unique @map("user_id") @db.Uuid
-  hobbiesAndInterests String[] @default([]) @map("hobbies_and_interests")
-  currentMoment       String[] @default([]) @map("current_moment")
-  currentMomentNote   String?  @map("current_moment_note") @db.VarChar(500)
-  scheduledActivities Json     @default("[]") @map("scheduled_activities")
-  onboardingCompleted Boolean  @default(false) @map("onboarding_completed")
-  criadoEm            DateTime @default(now()) @map("criado_em")
-  atualizadoEm        DateTime @updatedAt @map("atualizado_em")
+  id                        String   @id @default(uuid()) @db.Uuid
+  userId                    String   @unique @map("user_id") @db.Uuid
+  hobbiesAndInterests       String[] @default([]) @map("hobbies_and_interests")
+  currentMoment             String[] @default([]) @map("current_moment")
+  currentMomentNote         String?  @map("current_moment_note") @db.VarChar(500)
+  scheduledActivities       Json     @default("[]") @map("scheduled_activities")
+  locationPermissionEnabled Boolean  @default(false) @map("location_permission_enabled")
+  savedLocations            Json     @default("[]") @map("saved_locations")
+  onboardingCompleted       Boolean  @default(false) @map("onboarding_completed")
+  criadoEm                  DateTime @default(now()) @map("criado_em")
+  atualizadoEm              DateTime @updatedAt @map("atualizado_em")
 
-  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("user_profiles")
 }

@@ -3,6 +3,7 @@ import type {
   NeuralNode,
   NeuralNodeType,
   NeuralRelationType,
+  NodeLocationMetadata,
 } from '../../types';
 
 export type TimelinePeriod = 'today' | '7d' | '30d' | 'all';
@@ -107,6 +108,37 @@ export interface PositionedNeuralNode {
 export function toSafeDisplayText(value: unknown, fallback = ''): string {
   if (typeof value !== 'string') return fallback;
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim() || fallback;
+}
+
+export function extractNodeLocation(node: NeuralNode): NodeLocationMetadata | null {
+  const meta = node.metadata;
+  if (!meta || typeof meta !== 'object') return null;
+  const rawLoc = (meta as Record<string, unknown>).location;
+  if (!rawLoc || typeof rawLoc !== 'object') return null;
+
+  const loc = rawLoc as Record<string, unknown>;
+  const name = toSafeDisplayText(loc.name);
+  if (!name) return null;
+
+  const approxCoords = toSafeDisplayText(loc.approxCoords) || undefined;
+  const addressLabel = toSafeDisplayText(loc.addressLabel) || undefined;
+  const confirmedBy =
+    loc.confirmedBy === 'geofence' || loc.confirmedBy === 'manual'
+      ? loc.confirmedBy
+      : undefined;
+  const distanceMeters =
+    typeof loc.distanceMeters === 'number' && Number.isFinite(loc.distanceMeters)
+      ? Math.round(loc.distanceMeters)
+      : undefined;
+
+  return {
+    locationId: toSafeDisplayText(loc.locationId) || undefined,
+    name,
+    addressLabel,
+    approxCoords,
+    confirmedBy,
+    distanceMeters,
+  };
 }
 
 export function formatNodeDateTime(iso: string): string {

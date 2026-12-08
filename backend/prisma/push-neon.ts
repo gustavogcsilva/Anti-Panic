@@ -152,11 +152,19 @@ CREATE TABLE IF NOT EXISTS "user_profiles" (
     "current_moment" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
     "current_moment_note" VARCHAR(500),
     "scheduled_activities" JSONB NOT NULL DEFAULT '[]'::jsonb,
+    "location_permission_enabled" BOOLEAN NOT NULL DEFAULT false,
+    "saved_locations" JSONB NOT NULL DEFAULT '[]'::jsonb,
     "onboarding_completed" BOOLEAN NOT NULL DEFAULT false,
     "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "atualizado_em" TIMESTAMP(3) NOT NULL,
     CONSTRAINT "user_profiles_pkey" PRIMARY KEY ("id")
 );
+
+ALTER TABLE "user_profiles"
+    ADD COLUMN IF NOT EXISTS "location_permission_enabled" BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE "user_profiles"
+    ADD COLUMN IF NOT EXISTS "saved_locations" JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS "neural_nodes" (
     "id" UUID NOT NULL,
