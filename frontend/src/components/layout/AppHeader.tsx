@@ -1,4 +1,5 @@
 import {
+  Brain,
   HeartPulse,
   LogOut,
   MessageCircleHeart,
@@ -17,6 +18,7 @@ export function AppHeader() {
 
   const isHome = location.pathname === '/';
   const isChat = location.pathname === '/chat';
+  const isNeural = location.pathname === '/neural';
   const isPrefs = location.pathname === '/preferences';
 
   return (
@@ -59,6 +61,19 @@ export function AppHeader() {
           >
             <MessageCircleHeart className="h-4 w-4 shrink-0" />
             <span className="hidden xs:inline sm:inline">Chat</span>
+          </Link>
+
+          <Link
+            to="/neural"
+            title="Rede Neural 3D e Linha do Tempo"
+            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition sm:px-3 ${
+              isNeural
+                ? 'bg-calm-600 text-white shadow-sm'
+                : 'border border-calm-200 bg-white text-calm-800 hover:bg-calm-50'
+            }`}
+          >
+            <Brain className="h-4 w-4 shrink-0" />
+            <span className="hidden sm:inline">Rede 3D</span>
           </Link>
 
           <Link

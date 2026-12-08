@@ -34,6 +34,8 @@ export interface GetGraphOptions {
   from?: Date;
   to?: Date;
   type?: NeuralNodeType;
+  limit?: number;
+  offset?: number;
 }
 
 export interface CriticalRiskAlert {
@@ -731,15 +733,27 @@ export class NeuralService {
     }
 
     const hasDateFilter = Boolean(createdAtFilter.gte || createdAtFilter.lte);
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(options.limit ?? 200)));
+    const safeOffset = Math.max(0, Math.min(10000, Math.floor(options.offset ?? 0)));
 
-    const nodes = await this.prisma.neuralNode.findMany({
-      where: {
-        userId,
-        ...(options.type ? { type: options.type } : {}),
-        ...(hasDateFilter ? { createdAt: createdAtFilter } : {}),
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+    const whereClause: Prisma.NeuralNodeWhereInput = {
+      userId,
+      ...(options.type ? { type: options.type } : {}),
+      ...(hasDateFilter ? { createdAt: createdAtFilter } : {}),
+    };
+
+    const [totalAvailable, latestNodesDesc] = await Promise.all([
+      this.prisma.neuralNode.count({ where: whereClause }),
+      this.prisma.neuralNode.findMany({
+        where: whereClause,
+        orderBy: { createdAt: 'desc' },
+        skip: safeOffset,
+        take: safeLimit,
+      }),
+    ]);
+
+    // Retorna os nós mais recentes (até 200) reordenados cronologicamente (createdAt ASC) para a timeline 3D
+    const nodes = latestNodesDesc.reverse();
 
     const nodeIds = nodes.map((n) => n.id);
 
@@ -783,6 +797,10 @@ export class NeuralService {
       meta: {
         totalNodes: nodes.length,
         totalEdges: edges.length,
+        totalAvailable,
+        limit: safeLimit,
+        offset: safeOffset,
+        hasMore: safeOffset + nodes.length < totalAvailable,
         countsByType,
         firstNodeAt: nodes[0]?.createdAt ?? null,
         lastNodeAt: nodes[nodes.length - 1]?.createdAt ?? null,

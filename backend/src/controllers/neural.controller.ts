@@ -26,6 +26,8 @@ const getGraphQuerySchema = z
     from: z.string().datetime().optional(),
     to: z.string().datetime().optional(),
     type: z.enum(['HABIT', 'TRIGGER', 'CRISIS', 'SOLUTION', 'MOOD_CHECK']).optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+    offset: z.coerce.number().int().min(0).max(10000).optional(),
   })
   .strict();
 
@@ -59,6 +61,8 @@ export class NeuralController {
         from: parsed.from ? new Date(parsed.from) : undefined,
         to: parsed.to ? new Date(parsed.to) : undefined,
         type: parsed.type as NeuralNodeType | undefined,
+        limit: parsed.limit,
+        offset: parsed.offset,
       });
 
       res.status(200).json(graph);

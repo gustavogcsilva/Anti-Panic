@@ -86,6 +86,10 @@ export interface NeuralGraphResponse {
   meta: {
     totalNodes: number;
     totalEdges: number;
+    totalAvailable?: number;
+    limit?: number;
+    offset?: number;
+    hasMore?: boolean;
     countsByType: Record<NeuralNodeType, number>;
     firstNodeAt: string | null;
     lastNodeAt: string | null;

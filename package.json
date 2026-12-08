@@ -15,5 +15,11 @@
     "prisma:generate": "npm --prefix backend run prisma:generate",
     "prisma:push": "npm --prefix backend run prisma:push",
     "prisma:migrate": "npm --prefix backend run prisma:migrate"
+  },
+  "devDependencies": {
+    "prisma": "^8.0.0-rc.42"
+  },
+  "dependencies": {
+    "@prisma/orm-postgres": "^8.0.0-rc.28"
   }
 }

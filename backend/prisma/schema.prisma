@@ -65,7 +65,7 @@ model ChatSession {
   user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages         ChatMessage[]
 
-  @@index([userId, criadoEm(sort: Desc)])
+  @@index([userId, criadoEm])
   @@map("chat_sessions")
 }
 
@@ -84,7 +84,7 @@ model ChatMessage {
   user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   session          ChatSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
-  @@index([userId, criadoEm(sort: Asc)])
+  @@index([userId, criadoEm])
   @@map("chat_messages")
 }
 
@@ -102,7 +102,7 @@ model PanicLog {
 
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId, triggeredAt(sort: Desc)])
+  @@index([userId, triggeredAt])
   @@map("panic_logs")
 }
 
@@ -151,7 +151,7 @@ model NeuralNode {
   outgoingEdges NeuralEdge[]   @relation("NeuralEdgeSource")
   incomingEdges NeuralEdge[]   @relation("NeuralEdgeTarget")
 
-  @@index([userId, createdAt(sort: Asc)])
+  @@index([userId, createdAt])
   @@index([userId, type])
   @@map("neural_nodes")
 }
@@ -171,6 +171,6 @@ model NeuralEdge {
   targetNode   NeuralNode         @relation("NeuralEdgeTarget", fields: [targetNodeId], references: [id], onDelete: Cascade)
 
   @@unique([userId, sourceNodeId, targetNodeId, relationType])
-  @@index([userId, createdAt(sort: Asc)])
+  @@index([userId, createdAt])
   @@map("neural_edges")
 }

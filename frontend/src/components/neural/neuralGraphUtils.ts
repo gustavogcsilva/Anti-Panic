@@ -1,0 +1,291 @@
+import type {
+  NeuralEdge,
+  NeuralNode,
+  NeuralNodeType,
+  NeuralRelationType,
+} from '../../types';
+
+export type TimelinePeriod = 'today' | '7d' | '30d' | 'all';
+export type FilterNodeType = 'ALL' | NeuralNodeType;
+
+export interface NodeCategoryTheme {
+  type: NeuralNodeType;
+  label: string;
+  shortLabel: string;
+  color: string;
+  emissive: string;
+  badgeClass: string;
+  dotClass: string;
+  laneY: number;
+}
+
+export const NODE_CATEGORY_THEMES: Record<NeuralNodeType, NodeCategoryTheme> = {
+  HABIT: {
+    type: 'HABIT',
+    label: 'Hábito / Rotina',
+    shortLabel: 'Hábitos',
+    color: '#10B981',
+    emissive: '#059669',
+    badgeClass:
+      'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+    dotClass: 'bg-emerald-500',
+    laneY: 16,
+  },
+  TRIGGER: {
+    type: 'TRIGGER',
+    label: 'Gatilho / Alerta',
+    shortLabel: 'Gatilhos',
+    color: '#F59E0B',
+    emissive: '#D97706',
+    badgeClass:
+      'bg-amber-100 text-amber-900 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+    dotClass: 'bg-amber-500',
+    laneY: 6,
+  },
+  CRISIS: {
+    type: 'CRISIS',
+    label: 'Crise / Pico',
+    shortLabel: 'Crises',
+    color: '#EF4444',
+    emissive: '#DC2626',
+    badgeClass:
+      'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+    dotClass: 'bg-rose-500',
+    laneY: -12,
+  },
+  SOLUTION: {
+    type: 'SOLUTION',
+    label: 'Solução Eficaz',
+    shortLabel: 'Soluções',
+    color: '#06B6D4',
+    emissive: '#0891B2',
+    badgeClass:
+      'bg-cyan-100 text-cyan-800 border-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-300 dark:border-cyan-800',
+    dotClass: 'bg-cyan-500',
+    laneY: 10,
+  },
+  MOOD_CHECK: {
+    type: 'MOOD_CHECK',
+    label: 'Check-in Emocional',
+    shortLabel: 'Check-ins',
+    color: '#8B5CF6',
+    emissive: '#7C3AED',
+    badgeClass:
+      'bg-violet-100 text-violet-800 border-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800',
+    dotClass: 'bg-violet-500',
+    laneY: -2,
+  },
+};
+
+export const RELATION_LABELS: Record<NeuralRelationType, string> = {
+  CAUSED_BY: 'Causado por',
+  PREVENTED_BY: 'Prevenido por',
+  RESOLVED_WITH: 'Aliviado com',
+  CORRELATED_WITH: 'Correlacionado com',
+};
+
+export const RELATION_COLORS: Record<NeuralRelationType, string> = {
+  CAUSED_BY: '#F59E0B',
+  PREVENTED_BY: '#10B981',
+  RESOLVED_WITH: '#06B6D4',
+  CORRELATED_WITH: '#8B5CF6',
+};
+
+export interface PositionedNeuralNode {
+  node: NeuralNode;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  color: string;
+}
+
+/**
+ * Converte qualquer dado potencialmente inseguro vindo do banco em string pura para exibição segura.
+ * O React já escapa texto em JSX, mas garantimos ausência de bytes de controle.
+ */
+export function toSafeDisplayText(value: unknown, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim() || fallback;
+}
+
+export function formatNodeDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'Data indisponível';
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+export function formatShortDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+  }).format(date);
+}
+
+export function filterNodesByPeriod(
+  nodes: NeuralNode[],
+  period: TimelinePeriod,
+  referenceNow = Date.now()
+): NeuralNode[] {
+  if (period === 'all') return nodes;
+
+  const cutoffMs =
+    period === 'today'
+      ? referenceNow - 24 * 60 * 60 * 1000
+      : period === '7d'
+        ? referenceNow - 7 * 24 * 60 * 60 * 1000
+        : referenceNow - 30 * 24 * 60 * 60 * 1000;
+
+  return nodes.filter((node) => {
+    const ts = new Date(node.createdAt).getTime();
+    return Number.isNaN(ts) || ts >= cutoffMs;
+  });
+}
+
+/**
+ * Calcula posições 3D determinísticas onde:
+ * - Eixo X representa a linha do tempo cronológica (da esquerda = passado para a direita = hoje);
+ * - Eixo Y agrupa suavemente por categoria semântica;
+ * - Eixo Z distribui nós próximos em profundidade espiral para evitar sobreposição.
+ */
+export function computeNeural3DLayout(nodes: NeuralNode[]): PositionedNeuralNode[] {
+  if (nodes.length === 0) return [];
+
+  const sorted = [...nodes].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+
+  const firstTs = new Date(sorted[0].createdAt).getTime();
+  const lastTs = new Date(sorted[sorted.length - 1].createdAt).getTime();
+  const spanTs = Math.max(1, lastTs - firstTs);
+  const timelineSpanX = Math.min(110, Math.max(36, sorted.length * 7));
+
+  return sorted.map((node, index) => {
+    const theme = NODE_CATEGORY_THEMES[node.type] ?? NODE_CATEGORY_THEMES.MOOD_CHECK;
+    const ts = new Date(node.createdAt).getTime();
+    const tProgress =
+      sorted.length === 1
+        ? 0.5
+        : spanTs > 1000
+          ? (ts - firstTs) / spanTs
+          : index / (sorted.length - 1);
+
+    const x = (tProgress - 0.5) * timelineSpanX;
+    const angle = index * 1.15;
+    const jitterY = Math.sin(angle) * 5.5;
+    const z = Math.cos(angle) * 16 + ((index % 3) - 1) * 3;
+    const clampedIntensity = Math.max(1, Math.min(10, Number(node.intensity) || 5));
+    const radius = 1.45 + (clampedIntensity / 10) * 1.65;
+
+    return {
+      node,
+      x,
+      y: theme.laneY + jitterY,
+      z,
+      radius,
+      color: theme.color,
+    };
+  });
+}
+
+export interface ConnectedNodeSummary {
+  edge: NeuralEdge;
+  relatedNode: NeuralNode;
+  direction: 'outgoing' | 'incoming';
+}
+
+export function getConnectedNodes(
+  selectedNode: NeuralNode,
+  allNodes: NeuralNode[],
+  allEdges: NeuralEdge[]
+): ConnectedNodeSummary[] {
+  const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const connected: ConnectedNodeSummary[] = [];
+
+  for (const edge of allEdges) {
+    if (edge.sourceNodeId === selectedNode.id) {
+      const target = nodeMap.get(edge.targetNodeId);
+      if (target) {
+        connected.push({ edge, relatedNode: target, direction: 'outgoing' });
+      }
+    } else if (edge.targetNodeId === selectedNode.id) {
+      const source = nodeMap.get(edge.sourceNodeId);
+      if (source) {
+        connected.push({ edge, relatedNode: source, direction: 'incoming' });
+      }
+    }
+  }
+
+  return connected.sort((a, b) => b.edge.weight - a.edge.weight);
+}
+
+export function buildPredictiveInsight(
+  selectedNode: NeuralNode,
+  connections: ConnectedNodeSummary[]
+): string {
+  const solutions = connections.filter((c) => c.relatedNode.type === 'SOLUTION');
+  const triggers = connections.filter((c) => c.relatedNode.type === 'TRIGGER');
+  const habits = connections.filter((c) => c.relatedNode.type === 'HABIT');
+
+  if (selectedNode.type === 'CRISIS') {
+    if (solutions.length > 0 && triggers.length > 0) {
+      return `Padrão identificado: crises semelhantes costumam se conectar a "${toSafeDisplayText(
+        triggers[0].relatedNode.label
+      )}" e respondem bem a "${toSafeDisplayText(solutions[0].relatedNode.label)}".`;
+    }
+    if (solutions.length > 0) {
+      return `Recurso eficaz: "${toSafeDisplayText(
+        solutions[0].relatedNode.label
+      )}" já ajudou a aliviar episódios conectados a este momento.`;
+    }
+    return 'Continue registrando o que aconteceu antes e depois de momentos de pico para fortalecer a previsão de gatilhos.';
+  }
+
+  if (selectedNode.type === 'HABIT') {
+    if (triggers.length > 0) {
+      return `Atenção preventiva: quando este hábito é pulado, ele se conecta a "${toSafeDisplayText(
+        triggers[0].relatedNode.label
+      )}". Manter a regularidade ajuda a proteger seu equilíbrio.`;
+    }
+    return 'Hábitos consistentes atuam como âncoras protetoras na sua linha do tempo emocional.';
+  }
+
+  if (selectedNode.type === 'TRIGGER') {
+    if (habits.length > 0) {
+      return `Este gatilho aparece associado ao hábito "${toSafeDisplayText(
+        habits[0].relatedNode.label
+      )}". Pequenos ajustes na rotina podem reduzir sua intensidade.`;
+    }
+    return 'Observar o horário e contexto deste gatilho ajuda o Respira a antecipar sugestões acolhedoras.';
+  }
+
+  if (selectedNode.type === 'SOLUTION') {
+    return 'Esta estratégia demonstrou potencial positivo na sua rede. Deixe-a fácil de acessar em momentos de tensão.';
+  }
+
+  return 'Cada check-in fortalece o mapa da sua jornada emocional e ajuda a reconhecer tendências com clareza.';
+}
+
+export function detectWebGLSupport(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return false;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      canvas.getContext('webgl2') ||
+      canvas.getContext('webgl') ||
+      canvas.getContext('experimental-webgl');
+    return Boolean(gl);
+  } catch {
+    return false;
+  }
+}

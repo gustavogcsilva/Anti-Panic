@@ -328,12 +328,16 @@ export const api = {
     from?: string;
     to?: string;
     type?: NeuralNodeType;
+    limit?: number;
+    offset?: number;
   }) => {
     const params = new URLSearchParams();
     if (filter?.days) params.set('days', String(filter.days));
     if (filter?.from) params.set('from', filter.from);
     if (filter?.to) params.set('to', filter.to);
     if (filter?.type) params.set('type', filter.type);
+    if (filter?.limit) params.set('limit', String(filter.limit));
+    if (filter?.offset !== undefined) params.set('offset', String(filter.offset));
     const qs = params.toString();
     return request<NeuralGraphResponse>(`/api/neural/graph${qs ? `?${qs}` : ''}`, {
       method: 'GET',

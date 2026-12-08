@@ -10,6 +10,7 @@ import { ForgotPassword } from './pages/ForgotPassword';
 import { Chat } from './pages/Chat';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
+import { NeuralMap } from './pages/NeuralMap';
 import { Preferences } from './pages/Preferences';
 import { Register } from './pages/Register';
 import { ResetPassword } from './pages/ResetPassword';
@@ -92,6 +93,14 @@ export function App() {
             element={
               <ProtectedRoute>
                 <Chat />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/neural"
+            element={
+              <ProtectedRoute>
+                <NeuralMap />
               </ProtectedRoute>
             }
           />

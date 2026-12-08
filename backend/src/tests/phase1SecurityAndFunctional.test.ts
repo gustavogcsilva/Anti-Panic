@@ -122,6 +122,14 @@ function createInMemoryPrisma() {
       findMany: async () => [],
     },
     neuralNode: {
+      count: async ({ where }: any) =>
+        nodes.filter((n) => {
+          if (where?.userId && n.userId !== where.userId) return false;
+          if (where?.type && n.type !== where.type) return false;
+          if (where?.createdAt?.gte && n.createdAt < where.createdAt.gte) return false;
+          if (where?.createdAt?.lte && n.createdAt > where.createdAt.lte) return false;
+          return true;
+        }).length,
       create: async ({ data }: any) => {
         const created: InMemoryNode = {
           id: crypto.randomUUID(),
@@ -136,7 +144,7 @@ function createInMemoryPrisma() {
         nodes.push(created);
         return created;
       },
-      findMany: async ({ where, orderBy, take }: any) => {
+      findMany: async ({ where, orderBy, skip, take }: any) => {
         let filtered = nodes.filter((n) => {
           if (where?.userId && n.userId !== where.userId) return false;
           if (where?.type && n.type !== where.type) return false;
@@ -151,6 +159,9 @@ function createInMemoryPrisma() {
           filtered = filtered.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
         }
 
+        if (typeof skip === 'number' && skip > 0) {
+          filtered = filtered.slice(skip);
+        }
         if (typeof take === 'number') {
           filtered = filtered.slice(0, take);
         }
@@ -215,13 +226,14 @@ function createInMemoryPrisma() {
 async function requestJson(
   baseUrl: string,
   route: string,
-  options: { method?: string; token?: string; body?: unknown } = {}
+  options: { method?: string; token?: string; body?: unknown; headers?: Record<string, string> } = {}
 ): Promise<{ status: number; data: Record<string, any> }> {
   const response = await fetch(`${baseUrl}${route}`, {
     method: options.method ?? 'GET',
     headers: {
       'Content-Type': 'application/json',
       ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+      ...(options.headers ?? {}),
     },
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
   });
@@ -755,7 +767,7 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Requisições sem JWT válido bloqueadas com HTTP 401.');
 
-    console.log('▶ [APPSEC 6/6] Auditoria estática contra queries SQL não parametrizadas...');
+    console.log('▶ [APPSEC 6/7] Auditoria estática contra queries SQL não parametrizadas...');
     const serviceFiles = [
       path.resolve(__dirname, '../services/onboarding.service.ts'),
       path.resolve(__dirname, '../services/neural.service.ts'),
@@ -770,7 +782,42 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Nenhuma query SQL dinâmica/não parametrizada encontrada nos serviços da Fase 1.');
 
-    console.log(`\n✅ TODOS OS ${passed}/13 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
+    console.log('▶ [APPSEC 7/7] Proteção contra DoS (limite máximo 200 nós) e headers IDOR forjados...');
+    // Rejeita limit > 200 via Zod
+    const dosRes = await requestJson(baseUrl, '/api/neural/graph?limit=9999', { token: tokenA });
+    assert.strictEqual(dosRes.status, 400, 'limit > 200 deve ser rejeitado com HTTP 400');
+
+    // Insere 210 nós para Usuário B e confirma corte seguro em 200 nós + hasMore=true
+    for (let i = 0; i < 210; i += 1) {
+      await mockPrisma.neuralNode.create({
+        data: {
+          userId: userBId,
+          type: 'MOOD_CHECK',
+          label: `Check-in #${i + 1}`,
+          description: 'Registro de volume para teste DoS',
+          intensity: 5,
+          metadata: {},
+        },
+      });
+    }
+    const cappedGraph = await requestJson(baseUrl, '/api/neural/graph', {
+      token: tokenB,
+      headers: {
+        'x-user-id': userAId,
+        'x-forwarded-user': userAId,
+      },
+    });
+    assert.strictEqual(cappedGraph.status, 200);
+    assert.strictEqual(cappedGraph.data.nodes.length, 200, 'Grafo deve limitar em no máximo 200 nós');
+    assert.strictEqual(cappedGraph.data.meta.hasMore, true, 'meta.hasMore deve indicar paginação');
+    assert.ok(
+      cappedGraph.data.nodes.every((n: any) => n.userId === userBId),
+      'Headers x-user-id forjados devem ser ignorados (apenas JWT decide o tenant)'
+    );
+    passed += 1;
+    console.log('  ✔ Corte de 200 nós (DoS) e neutralização de headers IDOR validados.');
+
+    console.log(`\n✅ TODOS OS ${passed}/14 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
   } finally {
     global.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));
