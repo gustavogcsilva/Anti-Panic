@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertCircle,
   Brain,
   Calendar,
@@ -8,11 +9,17 @@ import {
   Layers,
   List,
   MapPin,
+  MessageCircle,
   MessageCircleHeart,
+  Minus,
+  Plus,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   Sparkles,
+  Wind,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import {
   useCallback,
@@ -25,9 +32,15 @@ import { Link } from 'react-router-dom';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { api } from '../../services/api';
-import type { NeuralEdge, NeuralGraphResponse, NeuralNode } from '../../types';
+import type {
+  NeuralEdge,
+  NeuralGraphResponse,
+  NeuralNode,
+  PredictiveMetricsSummary,
+} from '../../types';
 import {
   NODE_CATEGORY_THEMES,
+  NODE_PILL_STYLES,
   RELATION_COLORS,
   RELATION_LABELS,
   buildPredictiveInsight,
@@ -38,6 +51,9 @@ import {
   formatNodeDateTime,
   formatShortDate,
   getConnectedNodes,
+  getEdgeRelationBadge,
+  getLastSevenDayLabels,
+  isNodePending,
   toSafeDisplayText,
   type FilterNodeType,
   type PositionedNeuralNode,
@@ -47,14 +63,16 @@ import {
 export interface NeuralNetwork3DProps {
   /** Dados opcionais pré-carregados (útil para previews ou testes) */
   initialData?: NeuralGraphResponse | null;
-  /** Permite forçar o modo 2D/3D inicial (ex: testes ou preferência do usuário) */
+  /** Permite forçar o modo 2D/3D inicial (ex: testes ou aba Linha do Tempo) */
   initialViewMode?: '3d' | 'list';
+  /** Filtro de tipo inicial opcional (ex: aba Hábitos & Rotina) */
+  initialFilterType?: FilterNodeType;
   /** Limite máximo de nós requisitados (máx. 200) */
   limit?: number;
 }
 
 const FILTER_OPTIONS: Array<{ value: FilterNodeType; label: string; dotClass?: string }> = [
-  { value: 'ALL', label: 'Todos' },
+  { value: 'ALL', label: 'Ver Tudo' },
   { value: 'HABIT', label: 'Hábitos', dotClass: NODE_CATEGORY_THEMES.HABIT.dotClass },
   { value: 'TRIGGER', label: 'Gatilhos', dotClass: NODE_CATEGORY_THEMES.TRIGGER.dotClass },
   { value: 'SOLUTION', label: 'Soluções', dotClass: NODE_CATEGORY_THEMES.SOLUTION.dotClass },
@@ -79,7 +97,10 @@ interface NodeDetailsContentProps {
   node: NeuralNode;
   allNodes: NeuralNode[];
   allEdges: NeuralEdge[];
+  predictiveMetrics?: PredictiveMetricsSummary;
   onSelectRelated: (related: NeuralNode) => void;
+  onConfirmPendingNode?: (node: NeuralNode) => void;
+  isConfirmingNode?: boolean;
   onClose: () => void;
 }
 
@@ -87,7 +108,10 @@ function NodeDetailsContent({
   node,
   allNodes,
   allEdges,
+  predictiveMetrics,
   onSelectRelated,
+  onConfirmPendingNode,
+  isConfirmingNode = false,
   onClose,
 }: NodeDetailsContentProps) {
   const theme = NODE_CATEGORY_THEMES[node.type] ?? NODE_CATEGORY_THEMES.MOOD_CHECK;
@@ -95,10 +119,23 @@ function NodeDetailsContent({
     () => getConnectedNodes(node, allNodes, allEdges),
     [node, allNodes, allEdges]
   );
+  const nodeMetric = predictiveMetrics?.byNodeId?.[node.id];
+  const efficacyPercent =
+    nodeMetric?.efficacyPercent ?? Math.max(30, Math.min(96, node.intensity * 10));
+  const strongestConnection =
+    nodeMetric?.strongestConnectionLabel ??
+    (connections[0]
+      ? `${RELATION_LABELS[connections[0].edge.relationType]} "${toSafeDisplayText(
+          connections[0].relatedNode.label
+        )}"`
+      : null);
   const insight = useMemo(
-    () => buildPredictiveInsight(node, connections),
-    [node, connections]
+    () =>
+      nodeMetric?.predictiveInsight ??
+      buildPredictiveInsight(node, connections),
+    [nodeMetric?.predictiveInsight, node, connections]
   );
+
   const safeLabel = toSafeDisplayText(node.label, 'Registro emocional');
   const safeDescription = toSafeDisplayText(
     node.description,
@@ -106,92 +143,144 @@ function NodeDetailsContent({
   );
   const dominantEmotion = toSafeDisplayText(node.metadata?.dominantEmotion);
   const nodeLocation = useMemo(() => extractNodeLocation(node), [node]);
+  const pending = isNodePending(node);
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1.5">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${theme.badgeClass}`}
-          >
-            <span className={`h-2 w-2 rounded-full ${theme.dotClass}`} />
-            {theme.label}
-          </span>
-          <h3 className="break-words text-base font-bold text-slate-900 dark:text-slate-100">
-            {safeLabel}
-          </h3>
-          <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            <Calendar className="h-3.5 w-3.5 shrink-0" />
-            {formatNodeDateTime(node.createdAt)}
-          </p>
-        </div>
-
+    <div className="flex h-full flex-col gap-3.5 text-left">
+      <div className="flex items-center justify-between gap-2 border-b border-navy-600/80 pb-2.5">
+        <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">
+          NÓ SELECIONADO
+        </span>
         <button
           type="button"
           onClick={onClose}
           aria-label="Fechar detalhes do nó"
-          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-navy-600 bg-navy-900/90 text-slate-300 transition hover:bg-navy-700 hover:text-white"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Intensidade */}
-      <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-800/60">
-        <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
-          <span>Intensidade / Impacto</span>
-          <span>{node.intensity}/10</span>
+      {/* Cabeçalho com ícone colorido */}
+      <div className="flex items-start gap-3">
+        <div
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
+          style={{
+            borderColor: `${theme.color}70`,
+            backgroundColor: `${theme.color}20`,
+            color: theme.color,
+          }}
+        >
+          {node.type === 'SOLUTION' ? (
+            <Wind className="h-5 w-5" />
+          ) : (
+            <Sparkles className="h-5 w-5" />
+          )}
         </div>
-        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-          <div
-            className="h-full rounded-full transition-all duration-300"
-            style={{
-              width: `${Math.max(10, Math.min(100, node.intensity * 10))}%`,
-              backgroundColor: theme.color,
-            }}
-          />
-        </div>
-        {dominantEmotion && (
-          <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-            Sentimento predominante: <strong className="font-semibold">{dominantEmotion}</strong>
+        <div className="min-w-0">
+          <h3 className="break-words text-base font-bold text-white">{safeLabel}</h3>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${theme.badgeClass}`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${theme.dotClass}`} />
+              {theme.label}
+            </span>
+            {pending && (
+              <span className="rounded-full border border-amber-400/50 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                Previsto / Aguardando
+              </span>
+            )}
+          </div>
+          <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
+            <Calendar className="h-3 w-3 shrink-0" />
+            {formatNodeDateTime(node.createdAt)}
           </p>
-        )}
+        </div>
       </div>
 
-      {/* Descrição */}
-      <div>
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-          Contexto
-        </h4>
-        <p className="mt-1 break-words text-sm leading-relaxed text-slate-200">
-          {safeDescription}
-        </p>
+      {/* Botão para acender nó pendente em tempo real */}
+      {pending && onConfirmPendingNode && (
+        <button
+          type="button"
+          onClick={() => onConfirmPendingNode(node)}
+          disabled={isConfirmingNode}
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-md shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-60"
+        >
+          <CheckCircle2 className="h-4 w-4" />
+          {isConfirmingNode ? 'Acendendo nó na rede...' : 'Confirmar e Acender Nó Agora'}
+        </button>
+      )}
+
+      {/* Métricas estruturadas no padrão do card de referência */}
+      <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-navy-600/80 bg-navy-950/70 p-3">
+        <div>
+          <p className="text-[11px] text-slate-400">Tipo</p>
+          <p className="mt-0.5 text-xs font-semibold text-slate-100">{theme.label}</p>
+        </div>
+        <div>
+          <p className="text-[11px] text-slate-400">
+            {node.type === 'SOLUTION' || node.type === 'HABIT' ? 'Eficácia' : 'Intensidade'}
+          </p>
+          <p className="mt-0.5 text-sm font-extrabold" style={{ color: theme.color }}>
+            {efficacyPercent}%{' '}
+            <span className="text-[11px] font-medium text-slate-400">
+              ({node.intensity}/10)
+            </span>
+          </p>
+        </div>
+        <div className="col-span-2">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-navy-700">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${Math.max(12, Math.min(100, efficacyPercent))}%`,
+                backgroundColor: theme.color,
+              }}
+            />
+          </div>
+          {dominantEmotion && (
+            <p className="mt-1.5 text-[11px] text-slate-300">
+              Estado: <strong className="font-semibold text-white">{dominantEmotion}</strong>
+            </p>
+          )}
+        </div>
       </div>
+
+      {/* Conexão Forte */}
+      {strongestConnection && (
+        <div>
+          <p className="text-[11px] text-slate-400">Conexão Forte</p>
+          <p className="mt-0.5 break-words text-xs font-semibold text-cyan-200">
+            {strongestConnection}
+          </p>
+        </div>
+      )}
 
       {/* Localização associada ao nó (quando presente) */}
       {nodeLocation && (
         <div
           data-testid="neural-node-location"
-          className="rounded-xl border border-navy-600 bg-navy-800/90 p-3"
+          className="rounded-xl border border-emerald-500/40 bg-navy-950/80 p-3"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-calm-300">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
               <MapPin className="h-3.5 w-3.5 shrink-0" />
               Localização Registrada
             </span>
             {nodeLocation.confirmedBy && (
-              <span className="rounded-full bg-emerald-950/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+              <span className="rounded-full bg-emerald-950/80 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                 {nodeLocation.confirmedBy === 'geofence'
                   ? 'Confirmado via GPS'
                   : 'Confirmado manualmente'}
               </span>
             )}
           </div>
-          <p className="mt-1.5 break-words text-sm font-semibold text-slate-100">
+          <p className="mt-1 break-words text-xs font-semibold text-slate-100">
             {nodeLocation.name}
           </p>
           {nodeLocation.addressLabel && (
-            <p className="mt-0.5 break-words text-xs text-slate-300">
+            <p className="mt-0.5 break-words text-[11px] text-slate-300">
               {nodeLocation.addressLabel}
             </p>
           )}
@@ -206,25 +295,35 @@ function NodeDetailsContent({
         </div>
       )}
 
-      {/* Insight preditivo */}
-      <div className="rounded-xl border border-calm-200 bg-calm-50/80 p-3 dark:border-calm-900 dark:bg-calm-950/40">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-calm-800 dark:text-calm-300">
+      {/* Insight Preditivo */}
+      <div className="rounded-xl border border-cyan-500/35 bg-cyan-950/35 p-3">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
           <Sparkles className="h-3.5 w-3.5 shrink-0" />
           Insight Preditivo
         </div>
-        <p className="mt-1 break-words text-xs leading-relaxed text-calm-900/90 dark:text-calm-100/90">
+        <p className="mt-1 break-words text-xs leading-relaxed text-slate-200">
           {insight}
         </p>
       </div>
 
-      {/* Conexões */}
-      <div className="space-y-2">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Conexões na Rede ({connections.length})
+      {/* Descrição / Contexto */}
+      <div>
+        <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          Contexto
+        </h4>
+        <p className="mt-1 break-words text-xs leading-relaxed text-slate-300">
+          {safeDescription}
+        </p>
+      </div>
+
+      {/* Conexões navegáveis */}
+      <div className="space-y-1.5">
+        <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          Sinapses Conectadas ({connections.length})
         </h4>
         {connections.length === 0 ? (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Este registro ainda não possui conexões diretas com outros eventos.
+          <p className="text-xs text-slate-400">
+            Sem conexões diretas registradas ainda.
           </p>
         ) : (
           <ul className="space-y-1.5">
@@ -236,14 +335,14 @@ function NodeDetailsContent({
                   <button
                     type="button"
                     onClick={() => onSelectRelated(relatedNode)}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left transition hover:border-calm-400 hover:bg-calm-50/50 dark:border-slate-700 dark:bg-slate-800/80 dark:hover:border-calm-500"
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-navy-600 bg-navy-900/90 px-3 py-2 text-left transition hover:border-cyan-400/70 hover:bg-navy-800"
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      <p className="truncate text-xs font-semibold text-slate-100">
                         {toSafeDisplayText(relatedNode.label)}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {RELATION_LABELS[edge.relationType]} • força {edge.weight.toFixed(1)}
+                      <p className="text-[11px] text-slate-400">
+                        {getEdgeRelationBadge(edge)} • força {edge.weight.toFixed(1)}
                       </p>
                     </div>
                     <span
@@ -260,9 +359,44 @@ function NodeDetailsContent({
   );
 }
 
+/**
+ * Gizmo vetorial 3D (X, Y, Z) no canto superior esquerdo, fiel ao layout de referência.
+ */
+function AxisGizmoXYZ() {
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none select-none rounded-xl bg-[#050B18]/50 p-1.5 backdrop-blur-sm"
+    >
+      <svg width="56" height="56" viewBox="0 0 64 64" fill="none">
+        {/* Eixo Y (Verde) */}
+        <line x1="32" y1="36" x2="32" y2="10" stroke="#10B981" strokeWidth="2" />
+        <polygon points="32,6 28,13 36,13" fill="#10B981" />
+        <text x="36" y="13" fill="#10B981" fontSize="10" fontWeight="700">
+          Y
+        </text>
+        {/* Eixo X (Coral) */}
+        <line x1="32" y1="36" x2="54" y2="48" stroke="#EF4444" strokeWidth="2" />
+        <polygon points="58,50 50,49 54,43" fill="#EF4444" />
+        <text x="53" y="42" fill="#EF4444" fontSize="10" fontWeight="700">
+          X
+        </text>
+        {/* Eixo Z (Ciano) */}
+        <line x1="32" y1="36" x2="10" y2="48" stroke="#38BDF8" strokeWidth="2" />
+        <polygon points="6,50 10,43 14,49" fill="#38BDF8" />
+        <text x="5" y="42" fill="#38BDF8" fontSize="10" fontWeight="700">
+          Z
+        </text>
+        <circle cx="32" cy="36" r="2.5" fill="#E2E8F0" />
+      </svg>
+    </div>
+  );
+}
+
 export function NeuralNetwork3D({
   initialData = null,
   initialViewMode,
+  initialFilterType = 'ALL',
   limit = 200,
 }: NeuralNetwork3DProps) {
   const [graphData, setGraphData] = useState<NeuralGraphResponse | null>(initialData);
@@ -275,14 +409,18 @@ export function NeuralNetwork3D({
     return detectWebGLSupport() ? '3d' : 'list';
   });
 
-  const [selectedType, setSelectedType] = useState<FilterNodeType>('ALL');
+  const [selectedType, setSelectedType] = useState<FilterNodeType>(initialFilterType);
   const [timelinePeriod, setTimelinePeriod] = useState<TimelinePeriod>('all');
   const [timelineScrubIndex, setTimelineScrubIndex] = useState<number | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [hoverTooltip, setHoverTooltip] = useState<HoverTooltipState | null>(null);
-  const [isSyncingRoutine, setIsSyncingRoutine] = useState(false);
+  const [autoRotate, setAutoRotate] = useState<boolean>(true);
+  const [isSyncingRoutine, setIsSyncingRoutine] = useState<boolean>(false);
+  const [isConfirmingNode, setIsConfirmingNode] = useState<boolean>(false);
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
+  const nodeLabelElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const edgeLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const cameraFocusTargetRef = useRef<{
     cameraPos: THREE.Vector3;
     lookAt: THREE.Vector3;
@@ -290,6 +428,24 @@ export function NeuralNetwork3D({
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const positionedNodesRef = useRef<PositionedNeuralNode[]>([]);
+  const autoRotateRef = useRef<boolean>(autoRotate);
+
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+    if (controlsRef.current) {
+      controlsRef.current.autoRotate = autoRotate;
+    }
+  }, [autoRotate]);
+
+  useEffect(() => {
+    if (initialViewMode) {
+      setViewMode(initialViewMode === '3d' && !webglSupported ? 'list' : initialViewMode);
+    }
+  }, [initialViewMode, webglSupported]);
+
+  useEffect(() => {
+    setSelectedType(initialFilterType);
+  }, [initialFilterType]);
 
   const loadGraph = useCallback(async () => {
     setIsLoading(true);
@@ -317,7 +473,10 @@ export function NeuralNetwork3D({
   const handleSyncRoutineNow = useCallback(async () => {
     setIsSyncingRoutine(true);
     try {
-      await api.autocompleteRoutine({ referenceTime: new Date().toISOString() });
+      await api.syncNeuralProgress({
+        referenceTime: new Date().toISOString(),
+        checkMissed: true,
+      });
       await loadGraph();
     } catch {
       // Mantém estado atual se offline
@@ -326,10 +485,31 @@ export function NeuralNetwork3D({
     }
   }, [loadGraph]);
 
+  const handleConfirmPendingNode = useCallback(
+    async (node: NeuralNode) => {
+      setIsConfirmingNode(true);
+      try {
+        await api.syncNeuralProgress({
+          referenceTime: new Date().toISOString(),
+          completedActivity: {
+            activity: node.label,
+            confirmedBy: 'manual',
+          },
+        });
+        await loadGraph();
+      } catch {
+        // Ignora se offline
+      } finally {
+        setIsConfirmingNode(false);
+      }
+    },
+    [loadGraph]
+  );
+
   const allNodes = graphData?.nodes ?? [];
   const allEdges = graphData?.edges ?? [];
+  const predictiveMetrics = graphData?.meta?.predictiveMetrics;
 
-  // Filtra nós por período da linha do tempo + categoria selecionada
   const periodFilteredNodes = useMemo(
     () => filterNodesByPeriod(allNodes, timelinePeriod),
     [allNodes, timelinePeriod]
@@ -358,11 +538,29 @@ export function NeuralNetwork3D({
     [visibleNodes]
   );
 
+  const dayLabels = useMemo(() => getLastSevenDayLabels(), []);
+
   useEffect(() => {
     positionedNodesRef.current = positionedNodes;
   }, [positionedNodes]);
 
-  // Ajusta o índice do scrubber se o conjunto filtrado encolher
+  // Em telas desktop, pré-seleciona o nó principal de solução/hábito se nenhum estiver selecionado ainda
+  useEffect(() => {
+    if (
+      !selectedNodeId &&
+      visibleNodes.length > 0 &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 1024
+    ) {
+      const preferred =
+        visibleNodes.find((n) => n.type === 'SOLUTION') ??
+        visibleNodes[visibleNodes.length - 1];
+      if (preferred) {
+        setSelectedNodeId(preferred.id);
+      }
+    }
+  }, [visibleNodes, selectedNodeId]);
+
   useEffect(() => {
     if (
       timelineScrubIndex !== null &&
@@ -382,7 +580,6 @@ export function NeuralNetwork3D({
     [allNodes, selectedNodeId]
   );
 
-  // Fechar detalhes via tecla Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -396,8 +593,9 @@ export function NeuralNetwork3D({
   const focusCameraOnNode = useCallback((nodeId: string) => {
     const target = positionedNodesRef.current.find((p) => p.node.id === nodeId);
     if (!target) return;
+    setAutoRotate(false);
     cameraFocusTargetRef.current = {
-      cameraPos: new THREE.Vector3(target.x + 8, target.y + 8, target.z + 24),
+      cameraPos: new THREE.Vector3(target.x + 9, target.y + 7, target.z + 28),
       lookAt: new THREE.Vector3(target.x, target.y, target.z),
     };
   }, []);
@@ -414,23 +612,36 @@ export function NeuralNetwork3D({
     [visibleNodes, focusCameraOnNode]
   );
 
+  const handleZoomByFactor = useCallback((factor: number) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+    const dir = camera.position.clone().sub(controls.target);
+    const nextDist = Math.max(16, Math.min(165, dir.length() * factor));
+    dir.setLength(nextDist);
+    cameraFocusTargetRef.current = {
+      cameraPos: controls.target.clone().add(dir),
+      lookAt: controls.target.clone(),
+    };
+  }, []);
+
   const handleResetCameraOrFocusToday = useCallback(() => {
     const latest = positionedNodesRef.current[positionedNodesRef.current.length - 1];
     if (latest) {
       cameraFocusTargetRef.current = {
-        cameraPos: new THREE.Vector3(latest.x + 12, latest.y + 12, latest.z + 42),
-        lookAt: new THREE.Vector3(latest.x * 0.4, 2, 0),
+        cameraPos: new THREE.Vector3(latest.x * 0.35 + 6, 12, 62),
+        lookAt: new THREE.Vector3(latest.x * 0.25, 2, 0),
       };
     } else {
       cameraFocusTargetRef.current = {
-        cameraPos: new THREE.Vector3(0, 14, 65),
+        cameraPos: new THREE.Vector3(0, 12, 66),
         lookAt: new THREE.Vector3(0, 2, 0),
       };
     }
   }, []);
 
   // =========================================================================
-  // Motor Three.js / WebGL com suporte touch-first e fallback seguro
+  // Motor Three.js / WebGL — Malha Sináptica Densa + Polígonos Translúcidos + Projeção 2D
   // =========================================================================
   useEffect(() => {
     if (viewMode !== '3d' || !webglSupported || visibleNodes.length === 0) {
@@ -454,7 +665,7 @@ export function NeuralNetwork3D({
     }
 
     const width = Math.max(container.clientWidth, 300);
-    const height = Math.max(container.clientHeight, 360);
+    const height = Math.max(container.clientHeight, 380);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.domElement.style.width = '100%';
@@ -466,65 +677,152 @@ export function NeuralNetwork3D({
 
     const scene = new THREE.Scene();
 
-    const camera = new THREE.PerspectiveCamera(52, width / height, 0.1, 600);
-    camera.position.set(0, 16, 68);
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 600);
+    camera.position.set(0, 12, 68);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 12;
-    controls.maxDistance = 180;
-    controls.rotateSpeed = 0.7;
+    controls.minDistance = 16;
+    controls.maxDistance = 165;
+    controls.rotateSpeed = 0.65;
     controls.zoomSpeed = 0.9;
+    controls.autoRotate = autoRotateRef.current;
+    controls.autoRotateSpeed = 0.45;
     controlsRef.current = controls;
 
-    // Iluminação acolhedora
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+    // Iluminação espacial azul-marinho
+    const ambientLight = new THREE.AmbientLight(0xdbeafe, 0.9);
     scene.add(ambientLight);
 
-    const keyLight = new THREE.PointLight(0x5eead4, 1.5, 250);
-    keyLight.position.set(30, 45, 50);
+    const keyLight = new THREE.PointLight(0x38bdf8, 1.8, 280);
+    keyLight.position.set(35, 45, 55);
     scene.add(keyLight);
 
-    const fillLight = new THREE.PointLight(0x8b5cf6, 0.9, 250);
-    fillLight.position.set(-40, -20, -35);
-    scene.add(fillLight);
+    const rimLight = new THREE.PointLight(0x10b981, 1.1, 240);
+    rimLight.position.set(-45, -18, -35);
+    scene.add(rimLight);
 
     const disposables: Array<{ dispose: () => void }> = [];
 
-    // Eixo da linha do tempo (base espacial)
-    const axisGeometry = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-62, -18, 0),
-      new THREE.Vector3(62, -18, 0),
-    ]);
-    const axisMaterial = new THREE.LineBasicMaterial({
-      color: 0x14b8a6,
-      transparent: true,
-      opacity: 0.35,
-    });
-    scene.add(new THREE.Line(axisGeometry, axisMaterial));
-    disposables.push(axisGeometry, axisMaterial);
-
-    // Partículas sutis de profundidade
-    const starPositions = new Float32Array(180 * 3);
-    for (let i = 0; i < 180; i += 1) {
-      starPositions[i * 3] = (Math.random() - 0.5) * 180;
-      starPositions[i * 3 + 1] = (Math.random() - 0.5) * 100;
-      starPositions[i * 3 + 2] = (Math.random() - 0.5) * 140;
+    // Grade de perspectiva sutil na base
+    const grid = new THREE.GridHelper(130, 26, 0x163864, 0x0d2140);
+    grid.position.set(0, -24, 0);
+    if (Array.isArray(grid.material)) {
+      grid.material.forEach((m) => {
+        m.transparent = true;
+        m.opacity = 0.28;
+      });
+    } else {
+      grid.material.transparent = true;
+      grid.material.opacity = 0.28;
     }
-    const starsGeo = new THREE.BufferGeometry();
-    starsGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    const starsMat = new THREE.PointsMaterial({
-      color: 0x99f6e4,
-      size: 0.55,
-      transparent: true,
-      opacity: 0.35,
-    });
-    scene.add(new THREE.Points(starsGeo, starsMat));
-    disposables.push(starsGeo, starsMat);
+    scene.add(grid);
+    disposables.push(grid.geometry);
 
-    // Mapa de posição por ID para construir arestas
+    // -----------------------------------------------------------------------
+    // 1. MALHA SINÁPTICA DENSA DE FUNDO (44 sub-nós + linhas + triângulos translúcidos)
+    // -----------------------------------------------------------------------
+    const subNodeCount = 44;
+    const subNodeVectors: THREE.Vector3[] = [];
+    for (let i = 0; i < subNodeCount; i += 1) {
+      // Distribuição determinística em formato de cérebro/constelação neural
+      const t = i / subNodeCount;
+      const phi = Math.acos(1 - 2 * ((i + 0.5) / subNodeCount));
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const rx = 44 * (0.65 + (i % 5) * 0.11);
+      const ry = 22 * (0.7 + ((i * 3) % 4) * 0.12);
+      const rz = 24 * (0.65 + ((i * 7) % 5) * 0.1);
+      subNodeVectors.push(
+        new THREE.Vector3(
+          rx * Math.sin(phi) * Math.cos(theta) * (0.85 + Math.sin(t * 6) * 0.15),
+          ry * Math.cos(phi) + 2,
+          rz * Math.sin(phi) * Math.sin(theta)
+        )
+      );
+    }
+
+    const subSphereGeo = new THREE.SphereGeometry(0.45, 10, 10);
+    const subSphereMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.78,
+    });
+    disposables.push(subSphereGeo, subSphereMat);
+
+    for (const vec of subNodeVectors) {
+      const dot = new THREE.Mesh(subSphereGeo, subSphereMat);
+      dot.position.copy(vec);
+      scene.add(dot);
+    }
+
+    // Conecta sub-nós próximos formando linhas sinápticas e triângulos translúcidos
+    const allAnchorVectors = [
+      ...subNodeVectors,
+      ...positionedNodes.map((p) => new THREE.Vector3(p.x, p.y, p.z)),
+    ];
+
+    const meshLinePositions: number[] = [];
+    const trianglePositions: number[] = [];
+    const maxConnectDist = 23;
+
+    for (let i = 0; i < allAnchorVectors.length; i += 1) {
+      const a = allAnchorVectors[i];
+      const neighbors: THREE.Vector3[] = [];
+      for (let j = i + 1; j < allAnchorVectors.length; j += 1) {
+        const b = allAnchorVectors[j];
+        const dist = a.distanceTo(b);
+        if (dist < maxConnectDist && neighbors.length < 4) {
+          meshLinePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+          neighbors.push(b);
+        }
+      }
+      // Forma polígonos/triângulos translúcidos entre pares de vizinhos próximos
+      if (neighbors.length >= 2 && trianglePositions.length < 180 * 9) {
+        for (let k = 0; k < neighbors.length - 1; k += 1) {
+          const n1 = neighbors[k];
+          const n2 = neighbors[k + 1];
+          if (n1.distanceTo(n2) < maxConnectDist * 1.15) {
+            trianglePositions.push(a.x, a.y, a.z, n1.x, n1.y, n1.z, n2.x, n2.y, n2.z);
+          }
+        }
+      }
+    }
+
+    const synapticLinesGeo = new THREE.BufferGeometry();
+    synapticLinesGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(meshLinePositions, 3)
+    );
+    const synapticLinesMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.22,
+    });
+    scene.add(new THREE.LineSegments(synapticLinesGeo, synapticLinesMat));
+    disposables.push(synapticLinesGeo, synapticLinesMat);
+
+    if (trianglePositions.length > 0) {
+      const polyGeo = new THREE.BufferGeometry();
+      polyGeo.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(trianglePositions, 3)
+      );
+      const polyMat = new THREE.MeshBasicMaterial({
+        color: 0x0ea5e9,
+        transparent: true,
+        opacity: 0.045,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      scene.add(new THREE.Mesh(polyGeo, polyMat));
+      disposables.push(polyGeo, polyMat);
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. NÓS ATIVOS COLORIDOS COM GLOW DUPLO (Confirmados vs Previstos/Pendentes)
+    // -----------------------------------------------------------------------
     const posById = new Map<string, PositionedNeuralNode>();
     const interactiveMeshes: THREE.Mesh[] = [];
     const haloMeshes: THREE.Mesh[] = [];
@@ -532,21 +830,28 @@ export function NeuralNetwork3D({
     for (const item of positionedNodes) {
       posById.set(item.node.id, item);
 
+      const pending = isNodePending(item.node);
       const isSelected = item.node.id === selectedNodeId;
       const isScrubHighlighted =
         activeScrubNode !== null && item.node.id === activeScrubNode.id;
       const dimOthers =
         activeScrubNode !== null && !isScrubHighlighted && !isSelected;
 
-      const sphereGeo = new THREE.SphereGeometry(item.radius, 24, 24);
+      const sphereGeo = new THREE.SphereGeometry(item.radius, 28, 28);
       const sphereMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(item.color),
         emissive: new THREE.Color(item.color),
-        emissiveIntensity: isSelected || isScrubHighlighted ? 0.65 : 0.28,
-        roughness: 0.25,
-        metalness: 0.15,
+        emissiveIntensity: isSelected
+          ? 1.15
+          : pending
+            ? 0.35
+            : isScrubHighlighted
+              ? 0.95
+              : 0.75,
+        roughness: 0.2,
+        metalness: 0.1,
         transparent: true,
-        opacity: dimOthers ? 0.35 : 0.96,
+        opacity: dimOthers ? 0.32 : pending ? 0.55 : 0.98,
       });
 
       const mesh = new THREE.Mesh(sphereGeo, sphereMat);
@@ -556,25 +861,46 @@ export function NeuralNetwork3D({
       interactiveMeshes.push(mesh);
       disposables.push(sphereGeo, sphereMat);
 
-      // Halo luminoso para nó selecionado ou destacado na timeline
+      // Halo interno brilhante
       const haloGeo = new THREE.SphereGeometry(
-        item.radius * (isSelected || isScrubHighlighted ? 1.7 : 1.32),
-        16,
-        16
+        item.radius * (isSelected ? 1.95 : pending ? 1.35 : 1.58),
+        18,
+        18
       );
       const haloMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(item.color),
         transparent: true,
-        opacity: isSelected || isScrubHighlighted ? 0.28 : dimOthers ? 0.04 : 0.12,
+        opacity: isSelected ? 0.34 : dimOthers ? 0.04 : pending ? 0.09 : 0.18,
+        depthWrite: false,
       });
       const halo = new THREE.Mesh(haloGeo, haloMat);
       halo.position.copy(mesh.position);
       scene.add(halo);
       haloMeshes.push(halo);
       disposables.push(haloGeo, haloMat);
+
+      // Anel extra de foco para o nó selecionado (idêntico ao nó central da referência)
+      if (isSelected) {
+        const ringGeo = new THREE.RingGeometry(item.radius * 2.1, item.radius * 2.35, 32);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(item.color),
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.copy(mesh.position);
+        scene.add(ring);
+        haloMeshes.push(ring);
+        disposables.push(ringGeo, ringMat);
+      }
     }
 
-    // Conexões luminosas com espessura proporcional ao weight
+    // -----------------------------------------------------------------------
+    // 3. SINAPSES PRINCIPAIS ROTULADAS (Tubos luminosos proporcionais ao weight)
+    // -----------------------------------------------------------------------
+    const edgeMidpoints: Array<{ edgeId: string; position: THREE.Vector3 }> = [];
+
     for (const edge of visibleEdges) {
       const source = posById.get(edge.sourceNodeId);
       const target = posById.get(edge.targetNodeId);
@@ -586,12 +912,14 @@ export function NeuralNetwork3D({
         .clone()
         .add(end)
         .multiplyScalar(0.5)
-        .add(new THREE.Vector3(0, 2.5, 1.5));
+        .add(new THREE.Vector3(0, 1.8, 1.2));
+
+      edgeMidpoints.push({ edgeId: edge.id, position: mid });
 
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-      const tubeRadius = Math.min(0.45, 0.1 + Math.max(0.5, edge.weight) * 0.08);
-      const tubeGeo = new THREE.TubeGeometry(curve, 18, tubeRadius, 8, false);
-      const edgeColor = RELATION_COLORS[edge.relationType] ?? '#5eead4';
+      const tubeRadius = Math.min(0.42, 0.12 + Math.max(0.5, edge.weight) * 0.075);
+      const tubeGeo = new THREE.TubeGeometry(curve, 20, tubeRadius, 8, false);
+      const edgeColor = RELATION_COLORS[edge.relationType] ?? '#38BDF8';
       const touchesSelected =
         selectedNodeId !== null &&
         (edge.sourceNodeId === selectedNodeId || edge.targetNodeId === selectedNodeId);
@@ -599,11 +927,10 @@ export function NeuralNetwork3D({
       const tubeMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(edgeColor),
         transparent: true,
-        opacity: touchesSelected ? 0.9 : 0.45,
+        opacity: touchesSelected ? 0.95 : 0.62,
       });
 
-      const tubeMesh = new THREE.Mesh(tubeGeo, tubeMat);
-      scene.add(tubeMesh);
+      scene.add(new THREE.Mesh(tubeGeo, tubeMat));
       disposables.push(tubeGeo, tubeMat);
     }
 
@@ -633,8 +960,8 @@ export function NeuralNetwork3D({
         renderer.domElement.style.cursor = 'pointer';
         setHoverTooltip({
           node: hit,
-          x: Math.max(12, Math.min(rect.width - 210, event.clientX - rect.left + 14)),
-          y: Math.max(12, Math.min(rect.height - 88, event.clientY - rect.top - 12)),
+          x: Math.max(12, Math.min(rect.width - 230, event.clientX - rect.left + 14)),
+          y: Math.max(12, Math.min(rect.height - 96, event.clientY - rect.top - 12)),
         });
       } else {
         renderer.domElement.style.cursor = 'grab';
@@ -652,7 +979,6 @@ export function NeuralNetwork3D({
       const dx = event.clientX - pointerDownPos.x;
       const dy = event.clientY - pointerDownPos.y;
       pointerDownPos = null;
-      // Considera clique/toque apenas se o usuário não arrastou para orbitar a câmera
       if (Math.hypot(dx, dy) < 9) {
         const hit = getHitNode(event.clientX, event.clientY);
         if (hit) {
@@ -672,7 +998,7 @@ export function NeuralNetwork3D({
 
     const handleResize = () => {
       const nextW = Math.max(container.clientWidth, 280);
-      const nextH = Math.max(container.clientHeight, 340);
+      const nextH = Math.max(container.clientHeight, 360);
       camera.aspect = nextW / nextH;
       camera.updateProjectionMatrix();
       renderer.setSize(nextW, nextH);
@@ -684,23 +1010,25 @@ export function NeuralNetwork3D({
 
     let animFrameId = 0;
     const clock = new THREE.Clock();
+    const projVec = new THREE.Vector3();
 
     const animate = () => {
       animFrameId = window.requestAnimationFrame(animate);
       const elapsed = clock.getElapsedTime();
 
-      // Pulso suave nos halos
       haloMeshes.forEach((halo, idx) => {
-        const scale = 1 + Math.sin(elapsed * 2 + idx) * 0.06;
+        const scale = 1 + Math.sin(elapsed * 2.2 + idx) * 0.06;
         halo.scale.setScalar(scale);
+        if (halo.geometry.type === 'RingGeometry') {
+          halo.lookAt(camera.position);
+        }
       });
 
-      // Transição suave da câmera ao focar um nó ou resetar
       if (cameraFocusTargetRef.current) {
         camera.position.lerp(cameraFocusTargetRef.current.cameraPos, 0.08);
         controls.target.lerp(cameraFocusTargetRef.current.lookAt, 0.08);
         if (
-          camera.position.distanceTo(cameraFocusTargetRef.current.cameraPos) < 0.4
+          camera.position.distanceTo(cameraFocusTargetRef.current.cameraPos) < 0.45
         ) {
           cameraFocusTargetRef.current = null;
         }
@@ -708,6 +1036,42 @@ export function NeuralNetwork3D({
 
       controls.update();
       renderer.render(scene, camera);
+
+      // Projeta nós e etiquetas de sinapses para o overlay 2D em React (texto puro, 60fps sem re-render)
+      const cW = container.clientWidth || width;
+      const cH = container.clientHeight || height;
+
+      for (const item of positionedNodes) {
+        const el = nodeLabelElsRef.current.get(item.node.id);
+        if (!el) continue;
+        projVec.set(item.x, item.y + item.radius + 1.2, item.z).project(camera);
+        if (projVec.z > 1) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          continue;
+        }
+        const sx = (projVec.x * 0.5 + 0.5) * cW;
+        const sy = (-projVec.y * 0.5 + 0.5) * cH;
+        const inBounds = sx > 18 && sx < cW - 18 && sy > 18 && sy < cH - 18;
+        el.style.opacity = inBounds ? (isNodePending(item.node) ? '0.72' : '1') : '0';
+        el.style.pointerEvents = inBounds ? 'auto' : 'none';
+        el.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0) translate(-50%, -100%)`;
+      }
+
+      for (const ep of edgeMidpoints) {
+        const el = edgeLabelElsRef.current.get(ep.edgeId);
+        if (!el) continue;
+        projVec.copy(ep.position).project(camera);
+        if (projVec.z > 1) {
+          el.style.opacity = '0';
+          continue;
+        }
+        const sx = (projVec.x * 0.5 + 0.5) * cW;
+        const sy = (-projVec.y * 0.5 + 0.5) * cH;
+        const inBounds = sx > 36 && sx < cW - 36 && sy > 36 && sy < cH - 36;
+        el.style.opacity = inBounds ? '0.92' : '0';
+        el.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0) translate(-50%, -50%)`;
+      }
     };
 
     animate();
@@ -742,16 +1106,16 @@ export function NeuralNetwork3D({
     return (
       <section
         aria-label="Carregando rede neural"
-        className="flex min-h-[460px] w-full flex-col items-center justify-center rounded-3xl border border-calm-100 bg-white/90 p-6 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900/90"
+        className="flex min-h-[520px] w-full flex-col items-center justify-center rounded-3xl border border-navy-600/80 bg-gradient-to-b from-[#050B18] to-[#0A162E] p-6 text-center shadow-xl"
       >
-        <div className="h-14 w-14 animate-pulse rounded-full bg-calm-500/20 p-3">
-          <Brain className="h-full w-full text-calm-600 dark:text-calm-400" />
+        <div className="h-14 w-14 animate-pulse rounded-full bg-cyan-500/20 p-3">
+          <Brain className="h-full w-full text-cyan-300" />
         </div>
-        <p className="mt-4 text-sm font-semibold text-slate-800 dark:text-slate-100">
+        <p className="mt-4 text-sm font-semibold text-slate-100">
           Montando sua Rede Neural de Bem-Estar...
         </p>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Carregando hábitos, gatilhos e soluções na linha do tempo.
+        <p className="mt-1 text-xs text-slate-400">
+          Construindo malha sináptica 3D, hábitos e insights preditivos.
         </p>
       </section>
     );
@@ -761,19 +1125,19 @@ export function NeuralNetwork3D({
     return (
       <section
         role="alert"
-        className="flex min-h-[420px] w-full flex-col items-center justify-center rounded-3xl border border-rose-200 bg-white p-6 text-center shadow-sm dark:border-rose-900/60 dark:bg-slate-900"
+        className="flex min-h-[440px] w-full flex-col items-center justify-center rounded-3xl border border-rose-500/40 bg-[#081226] p-6 text-center shadow-xl"
       >
-        <AlertCircle className="h-10 w-10 text-rose-500" />
-        <h2 className="mt-3 text-base font-bold text-slate-900 dark:text-slate-100">
+        <AlertCircle className="h-10 w-10 text-rose-400" />
+        <h2 className="mt-3 text-base font-bold text-slate-100">
           Não foi possível carregar sua rede neural
         </h2>
-        <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+        <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-300">
           {toSafeDisplayText(errorMessage)}
         </p>
         <button
           type="button"
           onClick={() => void loadGraph()}
-          className="mt-5 inline-flex min-h-[44px] min-w-[44px] items-center gap-2 rounded-xl bg-calm-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-calm-700"
+          className="mt-5 inline-flex min-h-[44px] min-w-[44px] items-center gap-2 rounded-xl bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-cyan-500"
         >
           <RefreshCw className="h-4 w-4" />
           Tentar novamente
@@ -786,29 +1150,29 @@ export function NeuralNetwork3D({
     return (
       <section
         aria-label="Rede neural vazia"
-        className="flex min-h-[440px] w-full flex-col items-center justify-center rounded-3xl border border-calm-200/80 bg-gradient-to-b from-calm-50/70 to-white p-6 text-center shadow-sm dark:border-slate-800 dark:from-slate-900 dark:to-slate-900"
+        className="flex min-h-[460px] w-full flex-col items-center justify-center rounded-3xl border border-navy-600/80 bg-gradient-to-b from-[#050B18] to-[#0A162E] p-6 text-center shadow-xl"
       >
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-calm-100 text-calm-700 dark:bg-calm-900/60 dark:text-calm-300">
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-300">
           <Sparkles className="h-8 w-8" />
         </div>
-        <h2 className="mt-4 text-lg font-bold text-slate-900 dark:text-slate-100">
+        <h2 className="mt-4 text-lg font-bold text-slate-100">
           Sua Rede Neural está pronta para nascer
         </h2>
-        <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-300">
           Ainda não há hábitos, gatilhos ou check-ins registrados. Faça sua primeira conversa
           acolhedora ou cadastre uma atividade da rotina para ver suas conexões ganharem vida.
         </p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <Link
             to="/chat"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-calm-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-calm-700"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-cyan-500"
           >
             <MessageCircleHeart className="h-4 w-4" />
             Fazer primeiro check-in
           </Link>
           <Link
             to="/preferences"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-calm-200 bg-white px-5 py-2.5 text-sm font-semibold text-calm-800 transition hover:bg-calm-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-navy-500 bg-navy-800 px-5 py-2.5 text-sm font-semibold text-slate-100 transition hover:bg-navy-700"
           >
             Configurar rotina
           </Link>
@@ -817,66 +1181,41 @@ export function NeuralNetwork3D({
     );
   }
 
+  const featuredEdges = visibleEdges.slice(0, 6);
+
   return (
     <section
       aria-label="Rede Neural 3D e Linha do Tempo"
       className="flex w-full max-w-full flex-col gap-3 overflow-x-hidden"
     >
-      {/* Barra superior de filtros acessíveis e controles rápidos */}
-      <div className="flex flex-col gap-2.5 rounded-2xl border border-calm-100 bg-white/95 p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900/95 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar nós por tipo">
-            {FILTER_OPTIONS.map((opt) => {
-              const active = selectedType === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setSelectedType(opt.value)}
-                  aria-pressed={active}
-                  className={`inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                    active
-                      ? 'border-calm-600 bg-calm-600 text-white shadow-sm'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-calm-300 hover:bg-calm-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                  }`}
-                >
-                  {opt.dotClass && (
-                    <span
-                      className={`h-2.5 w-2.5 rounded-full ${opt.dotClass} ${
-                        active ? 'ring-2 ring-white/70' : ''
-                      }`}
-                    />
-                  )}
-                  {opt.label}
-                </button>
-              );
-            })}
+      {/* Palco Principal Azul-Marinho Profundo (#050B18 -> #0A162E) */}
+      <div className="relative overflow-hidden rounded-3xl border border-[#172C52] bg-gradient-to-b from-[#050B18] via-[#071124] to-[#0A162E] shadow-2xl">
+        {/* Status em tempo real no topo esquerdo */}
+        <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b border-[#122444]/80 bg-[#050B18]/75 px-3.5 py-2.5 backdrop-blur-md sm:px-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/35 bg-[#0A1833]/90 px-3 py-1 text-[11px] font-medium text-slate-200">
+              <Activity className="h-3.5 w-3.5 text-cyan-400" />
+              <span>Análise Preditiva IA:</span>
+              <strong className="font-bold text-emerald-400">Ativa</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-[#0A1F2A]/90 px-3 py-1 text-[11px] font-medium text-slate-200">
+              <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
+              <span>WhatsApp Proativo:</span>
+              <strong className="font-bold text-emerald-400">Conectado</strong>
+            </span>
           </div>
 
-          {/* Controles de Câmera, Rotina e Alternância 3D / Lista Acessível */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleSyncRoutineNow()}
               disabled={isSyncingRoutine}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-navy-600 bg-navy-800 px-3 py-2 text-xs font-semibold text-calm-200 transition hover:bg-navy-700 disabled:opacity-60"
-              title="Atualizar atividades da rotina de hoje na rede neural"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-[#1E3A6E] bg-[#0B1936] px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-[#132952] disabled:opacity-60"
+              title="Sincronizar progresso e autocompletar atividades de hoje"
             >
               <CheckCircle2 className={`h-4 w-4 ${isSyncingRoutine ? 'animate-spin' : ''}`} />
               <span>Sincronizar Rotina</span>
             </button>
-
-            {viewMode === '3d' && webglSupported && (
-              <button
-                type="button"
-                onClick={handleResetCameraOrFocusToday}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-calm-200 bg-white px-3 py-2 text-xs font-semibold text-calm-800 transition hover:bg-calm-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                title="Resetar Câmera e Focar no Hoje"
-              >
-                <Focus className="h-4 w-4" />
-                <span>Focar no Hoje</span>
-              </button>
-            )}
 
             <button
               type="button"
@@ -890,7 +1229,7 @@ export function NeuralNetwork3D({
                   ? 'Alternar para Modo Lista Acessível 2D'
                   : 'Alternar para Modo 3D Interativo'
               }
-              className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-calm-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-[#1E3A6E] bg-[#0B1936] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-[#132952] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {viewMode === '3d' ? (
                 <>
@@ -910,7 +1249,7 @@ export function NeuralNetwork3D({
         {!webglSupported && (
           <div
             role="status"
-            className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+            className="mx-3 mt-3 flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs text-amber-200 sm:mx-5"
           >
             <Compass className="h-4 w-4 shrink-0" />
             <span>
@@ -918,153 +1257,404 @@ export function NeuralNetwork3D({
             </span>
           </div>
         )}
-      </div>
 
-      {/* Área principal: Canvas 3D ou Lista 2D + Painel Lateral (Desktop) */}
-      <div className="relative grid w-full grid-cols-1 gap-3 lg:grid-cols-12">
-        <div
-          className={`relative overflow-hidden rounded-3xl border border-calm-100 shadow-sm dark:border-slate-800 ${
-            selectedNode ? 'lg:col-span-8' : 'lg:col-span-12'
-          }`}
-        >
-          {visibleNodes.length === 0 ? (
-            <div className="flex min-h-[380px] flex-col items-center justify-center bg-white p-6 text-center dark:bg-slate-900">
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Nenhum registro encontrado para este filtro ou período.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedType('ALL');
-                  setTimelinePeriod('all');
-                }}
-                className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-calm-600 px-4 py-2 text-xs font-semibold text-white hover:bg-calm-700"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Limpar filtros
-              </button>
-            </div>
-          ) : viewMode === '3d' && webglSupported ? (
-            <div className="relative h-[56vh] min-h-[360px] w-full bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 sm:h-[62vh]">
-              <div
-                ref={canvasContainerRef}
-                data-testid="neural-3d-canvas"
-                className="h-full w-full"
-              />
-
-              {/* Dica sutil de gestos */}
-              <div className="pointer-events-none absolute left-3 top-3 rounded-xl bg-navy-950/80 px-3 py-1.5 text-[11px] font-medium text-calm-200 backdrop-blur-sm">
-                Arraste para girar • Pinça/Scroll para zoom • Toque em um nó
-              </div>
-
-              {/* Tooltip de hover em React JSX puro (100% imune a XSS) */}
-              {hoverTooltip && (
-                <div
-                  role="tooltip"
-                  data-testid="neural-3d-tooltip"
-                  className="pointer-events-none absolute z-20 max-w-[220px] rounded-xl border border-navy-600 bg-navy-950/95 px-3 py-2 text-left text-white shadow-xl backdrop-blur-md"
-                  style={{ left: hoverTooltip.x, top: hoverTooltip.y }}
+        {/* Área do Grafo 3D / Lista 2D + Card Flutuante NÓ SELECIONADO */}
+        <div className="relative grid w-full grid-cols-1 lg:grid-cols-12">
+          <div className={`relative ${selectedNode ? 'lg:col-span-8 xl:col-span-9' : 'lg:col-span-12'}`}>
+            {visibleNodes.length === 0 ? (
+              <div className="flex min-h-[420px] flex-col items-center justify-center p-6 text-center">
+                <p className="text-sm font-semibold text-slate-200">
+                  Nenhum registro encontrado para este filtro ou período.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedType('ALL');
+                    setTimelinePeriod('all');
+                  }}
+                  className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
                 >
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-calm-300">
-                    {NODE_CATEGORY_THEMES[hoverTooltip.node.type].label}
-                  </p>
-                  <p className="mt-0.5 truncate text-xs font-semibold">
-                    {toSafeDisplayText(hoverTooltip.node.label)}
-                  </p>
-                  {extractNodeLocation(hoverTooltip.node) && (
-                    <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-emerald-300">
-                      <MapPin className="h-3 w-3 shrink-0" />
-                      {extractNodeLocation(hoverTooltip.node)?.name}
-                    </p>
-                  )}
-                  <p className="mt-0.5 text-[10px] text-slate-300">
-                    Intensidade {hoverTooltip.node.intensity}/10 •{' '}
-                    {formatShortDate(hoverTooltip.node.createdAt)}
-                  </p>
-                </div>
-              )}
-            </div>
-          ) : (
-            /* Modo Lista Acessível / Fallback 2D */
-            <div
-              data-testid="neural-2d-timeline"
-              className="max-h-[62vh] min-h-[360px] overflow-y-auto bg-white p-4 dark:bg-slate-900 sm:p-5"
-            >
-              <ol className="relative space-y-3 border-l-2 border-calm-200 pl-5 dark:border-slate-700">
-                {visibleNodes.map((node) => {
-                  const theme =
-                    NODE_CATEGORY_THEMES[node.type] ?? NODE_CATEGORY_THEMES.MOOD_CHECK;
-                  const isSelected = node.id === selectedNodeId;
-                  const isScrubActive = activeScrubNode?.id === node.id;
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Limpar filtros
+                </button>
+              </div>
+            ) : viewMode === '3d' && webglSupported ? (
+              <div className="relative h-[58vh] min-h-[420px] w-full overflow-hidden sm:h-[64vh]">
+                {/* Canvas WebGL */}
+                <div
+                  ref={canvasContainerRef}
+                  data-testid="neural-3d-canvas"
+                  className="h-full w-full"
+                />
 
-                  return (
-                    <li key={node.id} className="relative">
-                      <span
-                        className={`absolute -left-[27px] top-4 h-3.5 w-3.5 rounded-full border-2 border-white dark:border-slate-900 ${theme.dotClass}`}
-                      />
+                {/* Overlay de Rótulos Flutuantes 2D projetados do 3D (React JSX puro -> 0 XSS) */}
+                <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+                  {positionedNodes.slice(0, 18).map(({ node }) => {
+                    const pill = NODE_PILL_STYLES[node.type] ?? NODE_PILL_STYLES.MOOD_CHECK;
+                    const pending = isNodePending(node);
+                    const isSelected = node.id === selectedNodeId;
+                    const loc = extractNodeLocation(node);
+                    return (
                       <button
+                        key={node.id}
                         type="button"
+                        ref={(el) => {
+                          if (el) nodeLabelElsRef.current.set(node.id, el);
+                          else nodeLabelElsRef.current.delete(node.id);
+                        }}
                         onClick={() => handleSelectNode(node)}
-                        className={`flex min-h-[44px] w-full flex-col gap-1 rounded-2xl border p-3.5 text-left transition ${
-                          isSelected || isScrubActive
-                            ? 'border-calm-500 bg-calm-50/70 shadow-sm dark:border-calm-400 dark:bg-calm-950/40'
-                            : 'border-slate-200 bg-slate-50/60 hover:border-calm-300 hover:bg-white dark:border-slate-800 dark:bg-slate-800/50'
+                        style={{ opacity: 0, position: 'absolute', left: 0, top: 0 }}
+                        className={`rounded-lg border px-2.5 py-1 text-left shadow-lg backdrop-blur-md transition-shadow ${
+                          pill.border
+                        } ${pill.bg} ${
+                          isSelected ? 'ring-2 ring-cyan-300/80' : 'hover:ring-1 hover:ring-white/40'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${theme.badgeClass}`}
-                          >
-                            {theme.label}
-                          </span>
-                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {formatNodeDateTime(node.createdAt)}
-                          </span>
-                        </div>
-                        <p className="break-words text-sm font-bold text-slate-100">
+                        <div className={`max-w-[160px] truncate text-[11px] font-bold leading-tight ${pill.title}`}>
                           {toSafeDisplayText(node.label)}
-                        </p>
-                        {extractNodeLocation(node) && (
-                          <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
-                            <MapPin className="h-3 w-3 shrink-0" />
-                            <span>
-                              {extractNodeLocation(node)?.name}
-                              {extractNodeLocation(node)?.approxCoords
-                                ? ` (${extractNodeLocation(node)?.approxCoords})`
-                                : ''}
-                            </span>
-                          </p>
-                        )}
-                        {node.description && (
-                          <p className="line-clamp-2 break-words text-xs text-slate-600 dark:text-slate-300">
-                            {toSafeDisplayText(node.description)}
-                          </p>
-                        )}
+                        </div>
+                        <div className={`flex items-center gap-1 text-[9px] font-medium ${pill.subtitle}`}>
+                          <span>({pending ? `${pill.subLabel} • Previsto` : pill.subLabel})</span>
+                          {loc && <MapPin className="h-2.5 w-2.5 text-emerald-300" />}
+                        </div>
                       </button>
-                    </li>
-                  );
-                })}
-              </ol>
-            </div>
+                    );
+                  })}
+
+                  {/* Etiquetas flutuantes das sinapses ("Preveniu", "Desencadeou", "Eficaz -85%", "Fator de Risco") */}
+                  {featuredEdges.map((edge) => (
+                    <div
+                      key={edge.id}
+                      ref={(el) => {
+                        if (el) edgeLabelElsRef.current.set(edge.id, el);
+                        else edgeLabelElsRef.current.delete(edge.id);
+                      }}
+                      style={{ opacity: 0, position: 'absolute', left: 0, top: 0 }}
+                      className="pointer-events-none rounded-md border border-cyan-500/35 bg-[#07162E]/90 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 shadow-md backdrop-blur-sm"
+                    >
+                      {getEdgeRelationBadge(edge)}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Canto superior esquerdo: Gizmo XYZ */}
+                <div className="absolute left-3 top-3 z-20">
+                  <AxisGizmoXYZ />
+                </div>
+
+                {/* Controles laterais de Zoom (+, -, Resetar Rotação) */}
+                <div
+                  role="group"
+                  aria-label="Controles de zoom e rotação 3D"
+                  className="absolute left-3 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1 rounded-2xl border border-[#1C355E] bg-[#08152D]/85 p-1 backdrop-blur-md"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleZoomByFactor(0.82)}
+                    aria-label="Aumentar zoom"
+                    title="Zoom +"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-200 transition hover:bg-[#132952] hover:text-cyan-300"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleZoomByFactor(1.22)}
+                    aria-label="Diminuir zoom"
+                    title="Zoom -"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-200 transition hover:bg-[#132952] hover:text-cyan-300"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoRotate((prev) => !prev);
+                      handleResetCameraOrFocusToday();
+                    }}
+                    aria-label="Resetar rotação da câmera 3D"
+                    title="Resetar Rotação"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-200 transition hover:bg-[#132952] hover:text-cyan-300"
+                  >
+                    <RotateCw className={`h-4 w-4 ${autoRotate ? 'text-cyan-300' : ''}`} />
+                  </button>
+                </div>
+
+                {/* Tooltip de hover em React JSX puro (100% imune a XSS) */}
+                {hoverTooltip && (
+                  <div
+                    role="tooltip"
+                    data-testid="neural-3d-tooltip"
+                    className="pointer-events-none absolute z-30 max-w-[225px] rounded-xl border border-cyan-500/40 bg-[#050D1E]/95 px-3 py-2 text-left text-white shadow-2xl backdrop-blur-md"
+                    style={{ left: hoverTooltip.x, top: hoverTooltip.y }}
+                  >
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                      {NODE_CATEGORY_THEMES[hoverTooltip.node.type].label}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs font-semibold">
+                      {toSafeDisplayText(hoverTooltip.node.label)}
+                    </p>
+                    {extractNodeLocation(hoverTooltip.node) && (
+                      <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-emerald-300">
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        {extractNodeLocation(hoverTooltip.node)?.name}
+                      </p>
+                    )}
+                    <p className="mt-0.5 text-[10px] text-slate-300">
+                      Intensidade {hoverTooltip.node.intensity}/10 •{' '}
+                      {formatShortDate(hoverTooltip.node.createdAt)}
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Modo Lista Acessível / Fallback 2D */
+              <div
+                data-testid="neural-2d-timeline"
+                className="max-h-[62vh] min-h-[380px] overflow-y-auto p-4 sm:p-5"
+              >
+                <ol className="relative space-y-3 border-l-2 border-[#1E3A6E] pl-5">
+                  {visibleNodes.map((node) => {
+                    const theme =
+                      NODE_CATEGORY_THEMES[node.type] ?? NODE_CATEGORY_THEMES.MOOD_CHECK;
+                    const isSelected = node.id === selectedNodeId;
+                    const isScrubActive = activeScrubNode?.id === node.id;
+                    const pending = isNodePending(node);
+
+                    return (
+                      <li key={node.id} className="relative">
+                        <span
+                          className={`absolute -left-[27px] top-4 h-3.5 w-3.5 rounded-full border-2 border-[#071124] ${theme.dotClass} ${
+                            pending ? 'opacity-50' : ''
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNode(node)}
+                          className={`flex min-h-[44px] w-full flex-col gap-1 rounded-2xl border p-3.5 text-left transition ${
+                            isSelected || isScrubActive
+                              ? 'border-cyan-400/80 bg-[#0D2142] shadow-md'
+                              : 'border-[#1A315A] bg-[#09162E]/85 hover:border-cyan-500/50 hover:bg-[#0D1E3D]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${theme.badgeClass}`}
+                              >
+                                {theme.label}
+                              </span>
+                              {pending && (
+                                <span className="rounded-full bg-amber-950/70 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                                  Previsto
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] font-medium text-slate-400">
+                              {formatNodeDateTime(node.createdAt)}
+                            </span>
+                          </div>
+                          <p className="break-words text-sm font-bold text-slate-100">
+                            {toSafeDisplayText(node.label)}
+                          </p>
+                          {extractNodeLocation(node) && (
+                            <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
+                              <MapPin className="h-3 w-3 shrink-0" />
+                              <span>
+                                {extractNodeLocation(node)?.name}
+                                {extractNodeLocation(node)?.approxCoords
+                                  ? ` (${extractNodeLocation(node)?.approxCoords})`
+                                  : ''}
+                              </span>
+                            </p>
+                          )}
+                          {node.description && (
+                            <p className="line-clamp-2 break-words text-xs text-slate-300">
+                              {toSafeDisplayText(node.description)}
+                            </p>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            )}
+          </div>
+
+          {/* Card Lateral "NÓ SELECIONADO" (Desktop >= lg) */}
+          {selectedNode && (
+            <aside
+              aria-label="Detalhes do nó selecionado"
+              data-testid="neural-desktop-panel"
+              className="hidden max-h-[64vh] overflow-y-auto border-l border-[#172C52] bg-[#081327]/95 p-5 backdrop-blur-md lg:col-span-4 lg:block xl:col-span-3"
+            >
+              <NodeDetailsContent
+                node={selectedNode}
+                allNodes={allNodes}
+                allEdges={allEdges}
+                predictiveMetrics={predictiveMetrics}
+                onSelectRelated={handleSelectNode}
+                onConfirmPendingNode={(n) => void handleConfirmPendingNode(n)}
+                isConfirmingNode={isConfirmingNode}
+                onClose={() => setSelectedNodeId(null)}
+              />
+            </aside>
           )}
         </div>
 
-        {/* Painel Lateral de Detalhes (Desktop >= lg) */}
-        {selectedNode && (
-          <aside
-            aria-label="Detalhes do nó selecionado"
-            data-testid="neural-desktop-panel"
-            className="hidden max-h-[62vh] overflow-y-auto rounded-3xl border border-calm-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:col-span-4 lg:block"
-          >
-            <NodeDetailsContent
-              node={selectedNode}
-              allNodes={allNodes}
-              allEdges={allEdges}
-              onSelectRelated={handleSelectNode}
-              onClose={() => setSelectedNodeId(null)}
-            />
-          </aside>
-        )}
+        {/* Rodapé Integrado: Linha do Tempo Semanal (Segunda -> Hoje) + Dock de Filtros Rápidos */}
+        <div className="border-t border-[#14274A] bg-[#060E20]/95 px-3.5 pb-4 pt-3 backdrop-blur-md sm:px-5">
+          {/* Trilha cronológica Segunda -> Hoje */}
+          <div className="relative mb-3">
+            <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-400">
+              {dayLabels.map((day, index) => {
+                const isToday = index === dayLabels.length - 1;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => {
+                      setTimelinePeriod(isToday ? 'today' : '7d');
+                      if (isToday) handleResetCameraOrFocusToday();
+                    }}
+                    className={`flex flex-col items-center gap-1.5 rounded-lg px-1 py-0.5 transition ${
+                      isToday
+                        ? 'font-bold text-cyan-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full transition ${
+                        isToday
+                          ? 'bg-cyan-400 shadow-[0_0_12px_#22d3ee] ring-4 ring-cyan-400/25'
+                          : 'bg-slate-500/70'
+                      }`}
+                    />
+                    <span className="truncate">{day}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {visibleNodes.length > 1 && (
+              <input
+                type="range"
+                aria-label="Percorrer linha do tempo"
+                min={0}
+                max={visibleNodes.length - 1}
+                value={timelineScrubIndex ?? visibleNodes.length - 1}
+                onChange={(e) => {
+                  const idx = Number(e.target.value);
+                  setTimelineScrubIndex(idx);
+                  const node = visibleNodes[idx];
+                  if (node) {
+                    focusCameraOnNode(node.id);
+                  }
+                }}
+                className="mt-1 h-2 w-full cursor-pointer accent-cyan-400"
+              />
+            )}
+          </div>
+
+          {/* Dock Central de Filtros e Controles 3D (área mínima >= 44x44px) */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filtrar nós por tipo"
+            >
+              {FILTER_OPTIONS.map((opt) => {
+                const active = selectedType === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setSelectedType(opt.value)}
+                    aria-pressed={active}
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      active
+                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100 shadow-sm shadow-cyan-500/20'
+                        : 'border-[#1C355E] bg-[#0B1730] text-slate-300 hover:border-cyan-500/50 hover:text-white'
+                    }`}
+                  >
+                    {opt.dotClass && (
+                      <span className={`h-2.5 w-2.5 rounded-full ${opt.dotClass}`} />
+                    )}
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Ações rápidas 3D + Período */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {viewMode === '3d' && webglSupported && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setAutoRotate((prev) => !prev)}
+                    aria-pressed={autoRotate}
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      autoRotate
+                        ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-200'
+                        : 'border-[#1C355E] bg-[#0B1730] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <RotateCw className="h-3.5 w-3.5" />
+                    <span>Girar 3D</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleZoomByFactor(0.85)}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-[#1C355E] bg-[#0B1730] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-cyan-500/50 hover:text-white"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                    <span>Zoom</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleResetCameraOrFocusToday}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-[#1C355E] bg-[#0B1730] px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400 hover:bg-[#132952]"
+                  >
+                    <Focus className="h-3.5 w-3.5" />
+                    <span>Foco no Hoje</span>
+                  </button>
+                </>
+              )}
+
+              <div
+                className="flex flex-wrap gap-1"
+                role="group"
+                aria-label="Filtrar período da linha do tempo"
+              >
+                {PERIOD_OPTIONS.map((period) => {
+                  const active = timelinePeriod === period.value;
+                  return (
+                    <button
+                      key={period.value}
+                      type="button"
+                      onClick={() => {
+                        setTimelinePeriod(period.value);
+                        setTimelineScrubIndex(null);
+                      }}
+                      aria-pressed={active}
+                      className={`min-h-[44px] min-w-[44px] rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                        active
+                          ? 'border-cyan-400 bg-cyan-600/25 text-cyan-100'
+                          : 'border-[#1C355E] bg-[#0B1730] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {period.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Bottom Sheet / Drawer Responsivo (Mobile / Tablet < lg) */}
@@ -1074,89 +1664,23 @@ export function NeuralNetwork3D({
           aria-modal="true"
           aria-label="Detalhes do nó selecionado"
           data-testid="neural-mobile-drawer"
-          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[72vh] flex-col rounded-t-3xl border-t border-calm-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900 lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[76vh] flex-col rounded-t-3xl border-t border-cyan-500/35 bg-[#081327] p-5 shadow-2xl lg:hidden"
         >
-          <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-slate-300 dark:bg-slate-700" />
+          <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-slate-600" />
           <div className="overflow-y-auto">
             <NodeDetailsContent
               node={selectedNode}
               allNodes={allNodes}
               allEdges={allEdges}
+              predictiveMetrics={predictiveMetrics}
               onSelectRelated={handleSelectNode}
+              onConfirmPendingNode={(n) => void handleConfirmPendingNode(n)}
+              isConfirmingNode={isConfirmingNode}
               onClose={() => setSelectedNodeId(null)}
             />
           </div>
         </div>
       )}
-
-      {/* Linha do Tempo Inferior (Timeline Scrubber) */}
-      <div className="rounded-2xl border border-calm-100 bg-white/95 p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900/95 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-calm-600 dark:text-calm-400" />
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-              Linha do Tempo ({visibleNodes.length} nós • {visibleEdges.length} conexões)
-            </span>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar período da linha do tempo">
-            {PERIOD_OPTIONS.map((period) => {
-              const active = timelinePeriod === period.value;
-              return (
-                <button
-                  key={period.value}
-                  type="button"
-                  onClick={() => {
-                    setTimelinePeriod(period.value);
-                    setTimelineScrubIndex(null);
-                  }}
-                  aria-pressed={active}
-                  className={`min-h-[44px] min-w-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                    active
-                      ? 'border-calm-600 bg-calm-600 text-white'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-calm-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                  }`}
-                >
-                  {period.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Scrubber cronológico interativo */}
-        {visibleNodes.length > 1 && (
-          <div className="mt-3 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              <span>{formatShortDate(visibleNodes[0].createdAt)}</span>
-              <span className="truncate px-2 font-semibold text-calm-700 dark:text-calm-300">
-                {activeScrubNode
-                  ? `${toSafeDisplayText(activeScrubNode.label)} (${formatShortDate(
-                      activeScrubNode.createdAt
-                    )})`
-                  : 'Deslize para percorrer sua evolução'}
-              </span>
-              <span>{formatShortDate(visibleNodes[visibleNodes.length - 1].createdAt)}</span>
-            </div>
-            <input
-              type="range"
-              aria-label="Percorrer linha do tempo"
-              min={0}
-              max={visibleNodes.length - 1}
-              value={timelineScrubIndex ?? visibleNodes.length - 1}
-              onChange={(e) => {
-                const idx = Number(e.target.value);
-                setTimelineScrubIndex(idx);
-                const node = visibleNodes[idx];
-                if (node) {
-                  focusCameraOnNode(node.id);
-                }
-              }}
-              className="h-3 w-full cursor-pointer accent-calm-600"
-            />
-          </div>
-        )}
-      </div>
     </section>
   );
 }

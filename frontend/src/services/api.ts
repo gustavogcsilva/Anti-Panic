@@ -16,6 +16,7 @@ import type {
   SavedLocation,
   ScheduledActivity,
   ScheduledActivityPeriod,
+  SyncProgressResponse,
   TrustedContact,
   UserPreferences,
   UserProfile,
@@ -357,6 +358,20 @@ export const api = {
       upsertedEdges: Array<{ id: string }>;
       skippedAlreadyRegisteredCount: number;
     }>('/api/neural/autocomplete-routine', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  syncNeuralProgress: (payload?: {
+    referenceTime?: string;
+    checkMissed?: boolean;
+    completedActivity?: {
+      activity: string;
+      locationId?: string;
+      confirmedBy?: 'geofence' | 'manual' | 'conversation';
+    };
+  }) =>
+    request<SyncProgressResponse>('/api/neural/sync-progress', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     }),

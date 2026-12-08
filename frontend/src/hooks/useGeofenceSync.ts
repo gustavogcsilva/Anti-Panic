@@ -49,15 +49,14 @@ export function useGeofenceSync(): void {
         }
       }
 
-      // 2. Autocompletar progressivo de atividades cujo horário/turno já passou hoje
-      if (profile?.scheduledActivities && profile.scheduledActivities.length > 0) {
-        try {
-          await api.autocompleteRoutine({
-            referenceTime: new Date().toISOString(),
-          });
-        } catch {
-          // Falha silenciosa
-        }
+      // 2. Sincronização de progresso da rede neural (acende atividades concluídas e recalcula métricas)
+      try {
+        await api.syncNeuralProgress({
+          referenceTime: new Date().toISOString(),
+          checkMissed: false,
+        });
+      } catch {
+        // Falha silenciosa
       }
     };
 

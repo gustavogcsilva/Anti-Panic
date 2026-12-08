@@ -149,6 +149,15 @@ function createInMemoryPrisma() {
         nodes.push(created);
         return created;
       },
+      update: async ({ where, data }: any) => {
+        const target = nodes.find((n) => n.id === where.id);
+        if (!target) throw new Error(`Node ${where.id} not found`);
+        if (data.intensity !== undefined) target.intensity = data.intensity;
+        if (data.description !== undefined) target.description = data.description;
+        if (data.label !== undefined) target.label = data.label;
+        if (data.metadata !== undefined) target.metadata = data.metadata;
+        return target;
+      },
       findMany: async ({ where, orderBy, skip, take }: any) => {
         let filtered = nodes.filter((n) => {
           if (where?.userId && n.userId !== where.userId) return false;
@@ -338,7 +347,7 @@ async function runPhase1Suite() {
     // FRENTE 2: TESTES FUNCIONAIS
     // =========================================================================
 
-    console.log('▶ [FUNCIONAL 1/9] POST /api/onboarding salva perfil + locais e mantém rede neural inicialmente em branco...');
+    console.log('▶ [FUNCIONAL 1/9] POST /api/onboarding gera topologia sináptica inicial (Skeleton Neural Graph)...');
     const gymLocationId = 'loc-gym-1';
     const onboardingRes = await requestJson(baseUrl, '/api/onboarding', {
       method: 'POST',
@@ -356,7 +365,7 @@ async function runPhase1Suite() {
           {
             id: gymLocationId,
             name: 'Academia Respira Fit',
-            activity: 'Caminhada na academia',
+            activity: 'Treino Funcional',
             latitude: -23.55052,
             longitude: -46.633308,
             radiusMeters: 150,
@@ -369,16 +378,27 @@ async function runPhase1Suite() {
     assert.strictEqual(onboardingRes.data.onboardingCompleted, true);
     assert.strictEqual(
       onboardingRes.data.createdHabitNodes.length,
-      0,
-      'Rede neural deve iniciar em branco logo após o onboarding'
+      2,
+      'Topologia inicial deve conter os 2 hábitos cadastrados pelo usuário'
     );
-    const emptyGraphAfterOnboarding = await requestJson(baseUrl, '/api/neural/graph', {
+    const initialGraphAfterOnboarding = await requestJson(baseUrl, '/api/neural/graph', {
       token: tokenA,
     });
-    assert.strictEqual(emptyGraphAfterOnboarding.status, 200);
-    assert.strictEqual(emptyGraphAfterOnboarding.data.nodes.length, 0);
+    assert.strictEqual(initialGraphAfterOnboarding.status, 200);
+    assert.ok(
+      initialGraphAfterOnboarding.data.nodes.length >= 7,
+      'Rede neural deve nascer com topologia completa (hábitos, gatilhos, soluções, check-in)'
+    );
+    assert.ok(
+      initialGraphAfterOnboarding.data.edges.length >= 6,
+      'Topologia inicial deve possuir sinapses conectadas'
+    );
+    assert.ok(
+      initialGraphAfterOnboarding.data.meta.predictiveMetrics?.crisisReductionPercent >= 35,
+      'Deve calcular métricas preditivas reais'
+    );
     passed += 1;
-    console.log('  ✔ Perfil + local salvos e rede neural confirmada em branco no estado inicial.');
+    console.log('  ✔ Topologia sináptica inicial, sinapses e métricas preditivas geradas no onboarding.');
 
     console.log('▶ [FUNCIONAL 2/9] Geofence (Haversine) e confirmação automática sem duplicatas no mesmo dia...');
     const distInside = calculateDistanceMeters(-23.55052, -46.633308, -23.5507, -46.6333);
@@ -429,28 +449,30 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Geofence Haversine e deduplicação diária validados.');
 
-    console.log('▶ [FUNCIONAL 3/9] Autocompletar progressivo da rotina conforme o horário avança...');
-    // Às 22:30 do dia atual, "Caminhada na academia" já foi confirmada via GPS; deve autocompletar apenas "Leitura relaxante"
+    console.log('▶ [FUNCIONAL 3/9] POST /api/neural/sync-progress acende nó pendente, cria PREVENTED_BY e recalcula eficácia...');
     const lateTonight = new Date();
     lateTonight.setHours(22, 30, 0, 0);
-    const autoCompleteRes = await requestJson(baseUrl, '/api/neural/autocomplete-routine', {
+    const syncRes = await requestJson(baseUrl, '/api/neural/sync-progress', {
       method: 'POST',
       token: tokenA,
       body: {
         referenceTime: lateTonight.toISOString(),
+        completedActivity: {
+          activity: 'Leitura relaxante',
+          confirmedBy: 'manual',
+        },
       },
     });
-    assert.strictEqual(autoCompleteRes.status, 200);
-    assert.strictEqual(autoCompleteRes.data.createdNodes.length, 1);
-    assert.strictEqual(autoCompleteRes.data.createdNodes[0].label, 'Leitura relaxante');
-    assert.strictEqual(autoCompleteRes.data.skippedAlreadyRegisteredCount, 1);
-    assert.strictEqual(
-      autoCompleteRes.data.upsertedEdges.length,
-      1,
-      'Deve conectar o novo nó cronologicamente ao nó anterior do dia'
+    assert.strictEqual(syncRes.status, 200);
+    assert.strictEqual(syncRes.data.activatedNodes.length, 1);
+    assert.strictEqual(syncRes.data.activatedNodes[0].metadata.status, 'confirmed');
+    assert.ok(
+      syncRes.data.upsertedEdges.some((e: any) => e.relationType === 'PREVENTED_BY'),
+      'Deve conectar o hábito confirmado com aresta PREVENTED_BY'
     );
+    assert.ok(syncRes.data.predictiveMetrics.headlineInsight.length > 20);
     passed += 1;
-    console.log('  ✔ Autocompletar progressivo e conexão cronológica validados.');
+    console.log('  ✔ Sync progress acendeu o nó pendente, gerou sinapse PREVENTED_BY e recalculou insights.');
 
     console.log('▶ [FUNCIONAL 4/9] Validação Zod rejeita payload inválido no onboarding e geolocalização...');
     const invalidOnboarding = await requestJson(baseUrl, '/api/onboarding', {

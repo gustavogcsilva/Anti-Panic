@@ -28,6 +28,25 @@ const getGraphQuerySchema = z
     type: z.enum(['HABIT', 'TRIGGER', 'CRISIS', 'SOLUTION', 'MOOD_CHECK']).optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
     offset: z.coerce.number().int().min(0).max(10000).optional(),
+    skipSeed: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional(),
+  })
+  .strict();
+
+const syncProgressSchema = z
+  .object({
+    referenceTime: z.string().datetime().optional(),
+    checkMissed: z.boolean().optional(),
+    completedActivity: z
+      .object({
+        activity: z.string().trim().min(1).max(160),
+        locationId: z.string().trim().min(1).max(64).optional(),
+        confirmedBy: z.enum(['geofence', 'manual', 'conversation']).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -98,9 +117,25 @@ export class NeuralController {
         type: parsed.type as NeuralNodeType | undefined,
         limit: parsed.limit,
         offset: parsed.offset,
+        skipSeed: parsed.skipSeed,
       });
 
       res.status(200).json(graph);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async syncProgress(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const parsed = syncProgressSchema.parse(req.body ?? {});
+      const result = await this.neuralService.syncProgress(req.user.id, parsed);
+
+      res.status(200).json(result);
     } catch (error) {
       next(error);
     }

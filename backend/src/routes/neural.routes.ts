@@ -38,6 +38,9 @@ export function createNeuralRouter(controller = new NeuralController()): Router 
   neuralRouter.post('/autocomplete-routine', pingRateLimiter, (req, res, next) =>
     controller.autocompleteRoutine(req, res, next)
   );
+  neuralRouter.post('/sync-progress', pingRateLimiter, (req, res, next) =>
+    controller.syncProgress(req, res, next)
+  );
 
   return neuralRouter;
 }

@@ -2,6 +2,7 @@ import { NeuralNode, Prisma, PrismaClient, UserProfile } from '@prisma/client';
 import { AppError } from '../utils/appError';
 import { normalizeSavedLocations, SavedLocation } from '../utils/geofence';
 import { sanitizePlainText, sanitizeStringArray } from '../utils/sanitize';
+import { NeuralService } from './neural.service';
 
 export type ScheduledActivityPeriod = 'MANHA' | 'TARDE' | 'NOITE';
 
@@ -167,9 +168,13 @@ export class OnboardingService {
       throw new AppError('Não foi possível salvar o perfil inicial.', 500);
     }
 
+    // Gera automaticamente a topologia inicial da rede neural (Skeleton Neural Graph) caso ainda não exista
+    const neuralService = new NeuralService(this.prisma);
+    const { createdNodes } = await neuralService.ensureInitialNeuralTopology(userId);
+
     return {
       profile: serialized,
-      createdHabitNodes: [],
+      createdHabitNodes: createdNodes.filter((n) => n.type === 'HABIT'),
     };
   }
 

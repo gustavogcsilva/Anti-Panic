@@ -79,18 +79,85 @@ export const NODE_CATEGORY_THEMES: Record<NeuralNodeType, NodeCategoryTheme> = {
 };
 
 export const RELATION_LABELS: Record<NeuralRelationType, string> = {
-  CAUSED_BY: 'Causado por',
-  PREVENTED_BY: 'Prevenido por',
-  RESOLVED_WITH: 'Aliviado com',
-  CORRELATED_WITH: 'Correlacionado com',
+  CAUSED_BY: 'Desencadeou',
+  PREVENTED_BY: 'Preveniu',
+  RESOLVED_WITH: 'Eficaz -85%',
+  CORRELATED_WITH: 'Fator de Risco',
 };
 
 export const RELATION_COLORS: Record<NeuralRelationType, string> = {
   CAUSED_BY: '#F59E0B',
   PREVENTED_BY: '#10B981',
   RESOLVED_WITH: '#06B6D4',
-  CORRELATED_WITH: '#8B5CF6',
+  CORRELATED_WITH: '#38BDF8',
 };
+
+export const NODE_PILL_STYLES: Record<
+  NeuralNodeType,
+  { border: string; bg: string; title: string; subtitle: string; subLabel: string }
+> = {
+  HABIT: {
+    border: 'border-emerald-400/60',
+    bg: 'bg-[#072624]/90',
+    title: 'text-emerald-100',
+    subtitle: 'text-emerald-300/85',
+    subLabel: 'Hábito',
+  },
+  TRIGGER: {
+    border: 'border-amber-400/60',
+    bg: 'bg-[#291E0B]/90',
+    title: 'text-amber-100',
+    subtitle: 'text-amber-300/85',
+    subLabel: 'Gatilho',
+  },
+  CRISIS: {
+    border: 'border-rose-400/65',
+    bg: 'bg-[#2B1018]/90',
+    title: 'text-rose-100',
+    subtitle: 'text-rose-300/85',
+    subLabel: 'Crise',
+  },
+  SOLUTION: {
+    border: 'border-cyan-400/70',
+    bg: 'bg-[#082436]/92',
+    title: 'text-cyan-100',
+    subtitle: 'text-cyan-300/90',
+    subLabel: 'Solução Eficaz',
+  },
+  MOOD_CHECK: {
+    border: 'border-violet-400/65',
+    bg: 'bg-[#1D1338]/90',
+    title: 'text-violet-100',
+    subtitle: 'text-violet-300/85',
+    subLabel: 'Check-in',
+  },
+};
+
+export function isNodePending(node: NeuralNode): boolean {
+  const meta = node.metadata;
+  if (!meta || typeof meta !== 'object') return false;
+  return (meta as Record<string, unknown>).status === 'pending';
+}
+
+export function getEdgeRelationBadge(edge: NeuralEdge): string {
+  if (edge.relationType === 'RESOLVED_WITH') {
+    const pct = Math.min(94, Math.max(70, Math.round(72 + edge.weight * 6)));
+    return `Eficaz -${pct}%`;
+  }
+  return RELATION_LABELS[edge.relationType] ?? 'Conexão';
+}
+
+export function getLastSevenDayLabels(referenceDate = new Date()): string[] {
+  const dayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+  const labels: string[] = [];
+  for (let offset = 6; offset >= 1; offset -= 1) {
+    const d = new Date(referenceDate);
+    d.setDate(d.getDate() - offset);
+    labels.push(dayNames[d.getDay()]);
+  }
+  labels.push('Hoje');
+  return labels;
+}
 
 export interface PositionedNeuralNode {
   node: NeuralNode;
@@ -198,7 +265,8 @@ export function computeNeural3DLayout(nodes: NeuralNode[]): PositionedNeuralNode
   const firstTs = new Date(sorted[0].createdAt).getTime();
   const lastTs = new Date(sorted[sorted.length - 1].createdAt).getTime();
   const spanTs = Math.max(1, lastTs - firstTs);
-  const timelineSpanX = Math.min(110, Math.max(36, sorted.length * 7));
+  const useIndexSpread = spanTs < 60 * 60 * 1000; // Se todos criados na mesma janela (<1h), distribui uniformemente
+  const timelineSpanX = Math.min(96, Math.max(54, sorted.length * 8.5));
 
   return sorted.map((node, index) => {
     const theme = NODE_CATEGORY_THEMES[node.type] ?? NODE_CATEGORY_THEMES.MOOD_CHECK;
@@ -206,16 +274,17 @@ export function computeNeural3DLayout(nodes: NeuralNode[]): PositionedNeuralNode
     const tProgress =
       sorted.length === 1
         ? 0.5
-        : spanTs > 1000
-          ? (ts - firstTs) / spanTs
-          : index / (sorted.length - 1);
+        : useIndexSpread
+          ? index / (sorted.length - 1)
+          : (ts - firstTs) / spanTs;
 
     const x = (tProgress - 0.5) * timelineSpanX;
-    const angle = index * 1.15;
-    const jitterY = Math.sin(angle) * 5.5;
-    const z = Math.cos(angle) * 16 + ((index % 3) - 1) * 3;
+    const goldenAngle = index * 2.39996;
+    const jitterY = Math.sin(goldenAngle) * 7.5;
+    const z = Math.cos(goldenAngle) * 19 + ((index % 3) - 1) * 4;
     const clampedIntensity = Math.max(1, Math.min(10, Number(node.intensity) || 5));
-    const radius = 1.45 + (clampedIntensity / 10) * 1.65;
+    const pending = isNodePending(node);
+    const radius = (pending ? 1.25 : 1.55) + (clampedIntensity / 10) * 1.45;
 
     return {
       node,

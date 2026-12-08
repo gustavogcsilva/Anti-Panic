@@ -100,6 +100,24 @@ export interface NeuralGraphLink {
   createdAt: string;
 }
 
+export interface NodePredictiveMetric {
+  efficacyPercent: number;
+  strongestConnectionLabel: string | null;
+  strongestRelationTag: string | null;
+  predictiveInsight: string;
+}
+
+export interface PredictiveMetricsSummary {
+  aiPredictiveStatus: 'ACTIVE';
+  whatsappProactiveStatus: 'CONNECTED' | 'STANDBY';
+  topHabitLabel: string | null;
+  crisisReductionPercent: number;
+  headlineInsight: string;
+  confirmedCount: number;
+  pendingCount: number;
+  byNodeId: Record<string, NodePredictiveMetric>;
+}
+
 export interface NeuralGraphResponse {
   nodes: NeuralNode[];
   edges: NeuralEdge[];
@@ -114,7 +132,16 @@ export interface NeuralGraphResponse {
     countsByType: Record<NeuralNodeType, number>;
     firstNodeAt: string | null;
     lastNodeAt: string | null;
+    predictiveMetrics?: PredictiveMetricsSummary;
   };
+}
+
+export interface SyncProgressResponse {
+  dateKey: string;
+  activatedNodes: NeuralNode[];
+  createdAlertNodes: NeuralNode[];
+  upsertedEdges: NeuralEdge[];
+  predictiveMetrics: PredictiveMetricsSummary;
 }
 
 export interface CriticalRiskAlert {

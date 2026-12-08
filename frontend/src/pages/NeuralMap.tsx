@@ -1,29 +1,143 @@
-import { Brain } from 'lucide-react';
-import { AppHeader } from '../components/layout/AppHeader';
+import {
+  Brain,
+  CalendarClock,
+  Clock,
+  LayoutGrid,
+  Lightbulb,
+  Settings,
+  UserRound,
+} from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
+import type { FilterNodeType } from '../components/neural/neuralGraphUtils';
+
+type NeuralTab = 'neural3d' | 'timeline' | 'habits' | 'insights';
 
 export function NeuralMap() {
+  const [activeTab, setActiveTab] = useState<NeuralTab>('neural3d');
+
+  const viewMode: '3d' | 'list' = activeTab === 'timeline' ? 'list' : '3d';
+  const filterType: FilterNodeType =
+    activeTab === 'habits' ? 'HABIT' : activeTab === 'insights' ? 'SOLUTION' : 'ALL';
+
   return (
-    <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-hidden bg-gradient-to-b from-navy-950 via-navy-900 to-navy-800 text-slate-100">
-      <AppHeader />
+    <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-hidden bg-[#050B18] text-slate-100">
+      {/* Cabeçalho dedicado fiel ao layout Azul-Marinho Profundo */}
+      <header className="sticky top-0 z-40 w-full border-b border-[#13264A] bg-[#050B18]/95 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-6">
+          {/* Brand Respira */}
+          <Link to="/" className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-400/40 bg-gradient-to-br from-emerald-500/20 to-cyan-500/25 text-cyan-300 shadow-sm shadow-cyan-500/20">
+              <Brain className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-extrabold leading-tight tracking-tight text-cyan-300">
+                Respira
+              </h1>
+              <p className="text-[11px] font-medium text-slate-400">
+                Rede Neural de Bem-Estar
+              </p>
+            </div>
+          </Link>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-3 py-4 sm:px-5 sm:py-6">
-        <div className="flex flex-col gap-1">
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-calm-300">
-            <Brain className="h-4 w-4" />
-            Rede Neural de Bem-Estar
+          {/* Abas de Navegação Central */}
+          <nav
+            aria-label="Navegação da Rede Neural"
+            className="flex flex-wrap items-center gap-1 rounded-2xl border border-[#162C52] bg-[#081327] p-1"
+          >
+            <Link
+              to="/"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-[#0F2242] hover:text-white"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Visão Geral</span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('neural3d')}
+              aria-pressed={activeTab === 'neural3d'}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'neural3d'
+                  ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-200 shadow-sm shadow-cyan-500/20'
+                  : 'border-transparent text-slate-300 hover:bg-[#0F2242] hover:text-white'
+              }`}
+            >
+              <Brain className="h-3.5 w-3.5" />
+              <span>Rede Neural 3D</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('timeline')}
+              aria-pressed={activeTab === 'timeline'}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'timeline'
+                  ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-200'
+                  : 'border-transparent text-slate-300 hover:bg-[#0F2242] hover:text-white'
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Linha do Tempo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('habits')}
+              aria-pressed={activeTab === 'habits'}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'habits'
+                  ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-200'
+                  : 'border-transparent text-slate-300 hover:bg-[#0F2242] hover:text-white'
+              }`}
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Hábitos &amp; Rotina</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('insights')}
+              aria-pressed={activeTab === 'insights'}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'insights'
+                  ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-200'
+                  : 'border-transparent text-slate-300 hover:bg-[#0F2242] hover:text-white'
+              }`}
+            >
+              <Lightbulb className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Insights</span>
+            </button>
+          </nav>
+
+          {/* Ações Direita (Perfil / Chat e Configurações) */}
+          <div className="flex items-center gap-2">
+            <Link
+              to="/chat"
+              title="Conversa e Check-in"
+              aria-label="Perfil e conversa"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#1A3360] bg-[#0B1730] text-slate-300 transition hover:border-cyan-400/60 hover:text-white"
+            >
+              <UserRound className="h-4 w-4" />
+            </Link>
+            <Link
+              to="/preferences"
+              title="Preferências e Locais"
+              aria-label="Configurações"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#1A3360] bg-[#0B1730] text-slate-300 transition hover:border-cyan-400/60 hover:text-white"
+            >
+              <Settings className="h-4 w-4" />
+            </Link>
           </div>
-          <h2 className="text-xl font-extrabold text-slate-100 sm:text-2xl">
-            Sua Linha do Tempo Emocional em 3D
-          </h2>
-          <p className="max-w-2xl text-xs leading-relaxed text-slate-300 sm:text-sm">
-            Explore como seus hábitos, locais confirmados, gatilhos, momentos de pico e soluções se
-            conectam ao longo do tempo. Toque em qualquer ponto para ver os detalhes e insights
-            preditivos.
-          </p>
         </div>
+      </header>
 
-        <NeuralNetwork3D />
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3 px-3 py-3 sm:px-6 sm:py-4">
+        <NeuralNetwork3D
+          initialViewMode={viewMode}
+          initialFilterType={filterType}
+        />
       </main>
     </div>
   );

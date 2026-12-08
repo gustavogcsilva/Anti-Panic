@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import fs from 'fs';
 import path from 'path';
@@ -258,19 +258,29 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
 
     // Filtrar por Crises
     await user.click(screen.getByRole('button', { name: 'Crises' }));
-    expect(screen.getByText('Crise de ansiedade à noite')).toBeInTheDocument();
-    expect(screen.queryByText('Caminhada na academia')).not.toBeInTheDocument();
+    const timeline2d = screen.getByTestId('neural-2d-timeline');
+    expect(within(timeline2d).getByText('Crise de ansiedade à noite')).toBeInTheDocument();
+    expect(within(timeline2d).queryByText('Caminhada na academia')).not.toBeInTheDocument();
 
     // Selecionar o nó de crise e validar detalhes + insight + conexões
-    await user.click(screen.getByRole('button', { name: /Crise de ansiedade à noite/i }));
+    await user.click(
+      within(timeline2d).getByRole('button', { name: /Crise de ansiedade à noite/i })
+    );
     const desktopPanel = screen.getByTestId('neural-desktop-panel');
     expect(desktopPanel).toHaveTextContent('9/10');
     expect(desktopPanel).toHaveTextContent(/Respiração 4-7-8/i);
     expect(desktopPanel).toHaveTextContent(/Padrão identificado/i);
 
-    // Voltar para Todos e filtrar período "Hoje"
-    await user.click(screen.getByRole('button', { name: 'Todos' }));
-    await user.click(screen.getByRole('button', { name: 'Hoje' }));
+    // Voltar para Ver Tudo e filtrar período "Hoje"
+    await user.click(screen.getByRole('button', { name: 'Ver Tudo' }));
+    const periodGroup = screen.getByRole('group', {
+      name: /Filtrar período da linha do tempo/i,
+    });
+    const hojeBtn = Array.from(periodGroup.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Hoje'
+    );
+    expect(hojeBtn).toBeDefined();
+    await user.click(hojeBtn!);
     expect(screen.queryByText('Caminhada na academia')).not.toBeInTheDocument();
     expect(screen.getByText('Check-in calmo antes de dormir')).toBeInTheDocument();
 
@@ -282,13 +292,13 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     });
   });
 
-  it('valida responsividade multi-viewport (360x800, 390x844, 768x1024, 1280x720, 1920x1080) e área de toque >= 44px', async () => {
+  it('valida responsividade multi-viewport (360x800, 390x844, 768x1024, 1440x900, 1920x1080) e área de toque >= 44px', async () => {
     const user = userEvent.setup();
     const viewports: Array<[number, number]> = [
       [360, 800],
       [390, 844],
       [768, 1024],
-      [1280, 720],
+      [1440, 900],
       [1920, 1080],
     ];
 
@@ -400,14 +410,32 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     expect(locationBlocks[0]).toHaveTextContent('Confirmado via GPS');
   });
 
-  it('dispara autocompletar progressivo da rotina ao clicar em Sincronizar Rotina', async () => {
+  it('dispara sync-progress ao clicar em Sincronizar Rotina e exibe status IA/WhatsApp + nó pendente confirmável', async () => {
     const user = userEvent.setup();
     const graph = buildSampleGraph();
-    const autoSpy = vi.spyOn(api, 'autocompleteRoutine').mockResolvedValue({
+    graph.nodes[1] = {
+      ...graph.nodes[1],
+      type: 'HABIT',
+      label: 'Meditação 10 min',
+      metadata: { status: 'pending' },
+    };
+
+    const syncSpy = vi.spyOn(api, 'syncNeuralProgress').mockResolvedValue({
       dateKey: '2026-12-08',
-      createdNodes: [],
+      activatedNodes: [],
+      createdAlertNodes: [],
       upsertedEdges: [],
-      skippedAlreadyRegisteredCount: 1,
+      predictiveMetrics: {
+        aiPredictiveStatus: 'ACTIVE',
+        whatsappProactiveStatus: 'CONNECTED',
+        topHabitLabel: 'Caminhada na academia',
+        crisisReductionPercent: 67,
+        headlineInsight:
+          'Nos dias em que você realiza Caminhada na academia, a probabilidade de picos de ansiedade à noite cai em 67%.',
+        confirmedCount: 4,
+        pendingCount: 1,
+        byNodeId: {},
+      },
     });
     vi.spyOn(api, 'getNeuralGraph').mockResolvedValue(graph);
 
@@ -417,9 +445,23 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
       </MemoryRouter>
     );
 
+    expect(screen.getByText(/Análise Preditiva IA:/i)).toBeInTheDocument();
+    expect(screen.getByText(/WhatsApp Proativo:/i)).toBeInTheDocument();
+
     await user.click(screen.getByRole('button', { name: /Sincronizar Rotina/i }));
     await waitFor(() => {
-      expect(autoSpy).toHaveBeenCalledTimes(1);
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // Seleciona o nó previsto e confirma/acende em tempo real
+    await user.click(screen.getByRole('button', { name: /Meditação 10 min/i }));
+    const confirmButtons = screen.getAllByRole('button', {
+      name: /Confirmar e Acender Nó Agora/i,
+    });
+    expect(confirmButtons.length).toBeGreaterThan(0);
+    await user.click(confirmButtons[0]);
+    await waitFor(() => {
+      expect(syncSpy).toHaveBeenCalledTimes(2);
     });
   });
 
