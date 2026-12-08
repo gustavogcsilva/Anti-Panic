@@ -108,6 +108,14 @@ export function App() {
             }
           />
           <Route
+            path="/rede-neural"
+            element={
+              <ProtectedRoute>
+                <NeuralMap />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/"
             element={
               <ProtectedRoute requirePreferences>

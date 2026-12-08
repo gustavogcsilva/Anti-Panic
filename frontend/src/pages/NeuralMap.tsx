@@ -8,7 +8,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
 import type { FilterNodeType } from '../components/neural/neuralGraphUtils';
 import { RoutineSummaryPanel } from '../components/routine/RoutineSummaryPanel';
@@ -16,6 +16,8 @@ import { RoutineSummaryPanel } from '../components/routine/RoutineSummaryPanel';
 type NeuralTab = 'neural3d' | 'timeline' | 'habits' | 'insights';
 
 export function NeuralMap() {
+  const [searchParams] = useSearchParams();
+  const focusNodeId = searchParams.get('focusNodeId') ?? undefined;
   const [activeTab, setActiveTab] = useState<NeuralTab>('neural3d');
 
   const viewMode: '3d' | 'list' = activeTab === 'timeline' ? 'list' : '3d';
@@ -141,6 +143,7 @@ export function NeuralMap() {
           <NeuralNetwork3D
             initialViewMode={viewMode}
             initialFilterType={filterType}
+            focusNodeId={focusNodeId}
           />
         )}
       </main>

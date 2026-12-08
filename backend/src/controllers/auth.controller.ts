@@ -7,15 +7,21 @@ import { createCaptchaChallenge } from '../utils/captcha';
 
 const authService = new AuthService(prisma);
 
-const registerSchema = z.object({
-  nome: z.string().trim().min(2, 'Informe seu nome completo.').max(120),
-  email: z.string().trim().email('Informe um e-mail válido.').max(255),
-  senha: z.string().min(6, 'A senha deve ter pelo menos 6 caracteres.').max(100),
-  dataNascimento: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe a data de nascimento no formato AAAA-MM-DD.'),
-  captchaToken: z.string().min(1, 'Complete a verificação anti-robô.'),
-});
+const registerSchema = z
+  .object({
+    nome: z.string().trim().min(2, 'Informe seu nome completo.').max(120),
+    email: z.string().trim().email('Informe um e-mail válido.').max(255),
+    senha: z.string().min(6, 'A senha deve ter pelo menos 6 caracteres.').max(100),
+    confirmarSenha: z.string().min(6, 'Confirme sua senha.').max(100),
+    dataNascimento: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe a data de nascimento no formato AAAA-MM-DD.'),
+    captchaToken: z.string().min(1, 'Complete a verificação "Não sou um robô".'),
+  })
+  .refine((data) => data.senha === data.confirmarSenha, {
+    message: 'As senhas não coincidem.',
+    path: ['confirmarSenha'],
+  });
 
 const loginSchema = z.object({
   email: z.string().trim().email('Informe um e-mail válido.'),

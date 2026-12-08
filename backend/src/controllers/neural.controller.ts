@@ -80,6 +80,15 @@ const whatsappReplySchema = z
     messageText: z.string().trim().min(1, 'Informe a mensagem de resposta.').max(2500),
     externalContextLabel: z.string().trim().max(120).optional(),
     sourceChannel: z.enum(['WHATSAPP', 'APP']).optional(),
+    exchangeCount: z.number().int().min(1).max(10).optional(),
+  })
+  .strict();
+
+const scheduleFollowUpSchema = z
+  .object({
+    intensity: z.number().int().min(1).max(10),
+    contextLabel: z.string().trim().max(120).optional(),
+    referenceTime: z.string().datetime().optional(),
   })
   .strict();
 
@@ -222,6 +231,25 @@ export class NeuralController {
 
       const parsed = whatsappReplySchema.parse(req.body ?? {});
       const result = await this.neuralService.processWhatsappReply(req.user.id, parsed);
+
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async scheduleFollowUp(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const parsed = scheduleFollowUpSchema.parse(req.body ?? {});
+      const result = await this.neuralService.scheduleFollowUpAfterEvent(req.user.id, parsed);
 
       res.status(200).json(result);
     } catch (error) {

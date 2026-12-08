@@ -138,6 +138,7 @@ export const api = {
     nome: string;
     email: string;
     senha: string;
+    confirmarSenha: string;
     dataNascimento: string;
     captchaToken: string;
   }) =>

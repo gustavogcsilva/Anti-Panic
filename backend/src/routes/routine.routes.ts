@@ -26,6 +26,9 @@ export function createRoutineRouter(controller = new NeuralController()): Router
   routineRouter.post('/whatsapp-reply', replyLimiter, (req, res, next) =>
     controller.processWhatsappReply(req, res, next)
   );
+  routineRouter.post('/schedule-followup', replyLimiter, (req, res, next) =>
+    controller.scheduleFollowUp(req, res, next)
+  );
 
   return routineRouter;
 }

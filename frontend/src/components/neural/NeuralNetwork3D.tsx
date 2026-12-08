@@ -67,6 +67,8 @@ export interface NeuralNetwork3DProps {
   initialViewMode?: '3d' | 'list';
   /** Filtro de tipo inicial opcional (ex: aba Hábitos & Rotina) */
   initialFilterType?: FilterNodeType;
+  /** Deep link (?focusNodeId=<id>) para focar automaticamente um nó do usuário autenticado */
+  focusNodeId?: string;
   /** Limite máximo de nós requisitados (máx. 200) */
   limit?: number;
 }
@@ -397,6 +399,7 @@ export function NeuralNetwork3D({
   initialData = null,
   initialViewMode,
   initialFilterType = 'ALL',
+  focusNodeId,
   limit = 200,
 }: NeuralNetwork3DProps) {
   const [graphData, setGraphData] = useState<NeuralGraphResponse | null>(initialData);
@@ -544,10 +547,31 @@ export function NeuralNetwork3D({
     positionedNodesRef.current = positionedNodes;
   }, [positionedNodes]);
 
+  // Foco automático seguro via deep link (?focusNodeId=<id>) — apenas se o nó pertencer ao usuário autenticado
+  useEffect(() => {
+    if (!focusNodeId || allNodes.length === 0) return;
+    const match = allNodes.find((n) => n.id === focusNodeId);
+    if (!match) return;
+    setSelectedNodeId(match.id);
+    const idx = visibleNodes.findIndex((n) => n.id === match.id);
+    if (idx >= 0) {
+      setTimelineScrubIndex(idx);
+    }
+    const target = positionedNodesRef.current.find((p) => p.node.id === match.id);
+    if (target) {
+      setAutoRotate(false);
+      cameraFocusTargetRef.current = {
+        cameraPos: new THREE.Vector3(target.x + 9, target.y + 7, target.z + 28),
+        lookAt: new THREE.Vector3(target.x, target.y, target.z),
+      };
+    }
+  }, [focusNodeId, allNodes, visibleNodes]);
+
   // Em telas desktop, pré-seleciona o nó principal de solução/hábito se nenhum estiver selecionado ainda
   useEffect(() => {
     if (
       !selectedNodeId &&
+      !focusNodeId &&
       visibleNodes.length > 0 &&
       typeof window !== 'undefined' &&
       window.innerWidth >= 1024
@@ -559,7 +583,7 @@ export function NeuralNetwork3D({
         setSelectedNodeId(preferred.id);
       }
     }
-  }, [visibleNodes, selectedNodeId]);
+  }, [visibleNodes, selectedNodeId, focusNodeId]);
 
   useEffect(() => {
     if (

@@ -28,6 +28,7 @@ interface AuthContextValue {
     nome: string;
     email: string;
     senha: string;
+    confirmarSenha: string;
     dataNascimento: string;
     captchaToken: string;
   }) => Promise<AuthUser>;
@@ -153,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       nome: string;
       email: string;
       senha: string;
+      confirmarSenha: string;
       dataNascimento: string;
       captchaToken: string;
     }) => {

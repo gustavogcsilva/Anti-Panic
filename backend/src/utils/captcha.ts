@@ -5,11 +5,14 @@ const CAPTCHA_TTL_MS = 10 * 60 * 1000; // 10 minutos
 
 interface CaptchaChallengePayload {
   nonce: string;
-  expectedAnswer: number;
+  mode: 'checkbox' | 'legacy_math';
+  expectedAnswer?: number;
+  issuedAt: number;
   expiresAt: number;
 }
 
 export interface CaptchaChallengeResponse {
+  mode: 'checkbox';
   question: string;
   challengeToken: string;
   expiresAt: number;
@@ -23,18 +26,18 @@ function signPayload(encodedPayload: string): string {
 }
 
 /**
- * Gera um desafio matemático simples e acessível assinado por HMAC no servidor.
- * Formato do token enviado pelo cliente após resolver: "<encodedPayload>.<signature>:<userAnswer>"
+ * Gera um desafio moderno de verificação humana ("Não sou um robô") assinado por HMAC no servidor.
+ * Formato do token retornado pelo cliente após marcar o checkbox:
+ *   "<encodedPayload>.<signature>:human:<interactionMs>"
  */
 export function createCaptchaChallenge(): CaptchaChallengeResponse {
-  const a = crypto.randomInt(2, 10);
-  const b = crypto.randomInt(1, 9);
-  const expectedAnswer = a + b;
-  const expiresAt = Date.now() + CAPTCHA_TTL_MS;
+  const issuedAt = Date.now();
+  const expiresAt = issuedAt + CAPTCHA_TTL_MS;
 
   const payload: CaptchaChallengePayload = {
-    nonce: crypto.randomBytes(12).toString('hex'),
-    expectedAnswer,
+    nonce: crypto.randomBytes(16).toString('hex'),
+    mode: 'checkbox',
+    issuedAt,
     expiresAt,
   };
 
@@ -42,33 +45,30 @@ export function createCaptchaChallenge(): CaptchaChallengeResponse {
   const signature = signPayload(encodedPayload);
 
   return {
-    question: `Quanto é ${a} + ${b}?`,
+    mode: 'checkbox',
+    question: 'Confirme que você não é um robô',
     challengeToken: `${encodedPayload}.${signature}`,
     expiresAt,
   };
 }
 
 /**
- * Valida o captchaToken no formato "<encodedPayload>.<signature>:<answer>".
- * Garante integridade criptográfica (HMAC + timingSafeEqual), expiração e resposta correta.
+ * Valida o captchaToken no formato moderno "<encodedPayload>.<signature>:human:<interactionMs>"
+ * (com integridade HMAC + timingSafeEqual + expiração + sinal comportamental).
+ * Mantém compatibilidade com formato legado numérico caso exista em clientes antigos.
  */
 export function verifyCaptchaToken(captchaToken: string): boolean {
   if (!captchaToken || typeof captchaToken !== 'string') {
     return false;
   }
 
-  const separatorIndex = captchaToken.lastIndexOf(':');
-  if (separatorIndex <= 0) {
+  const firstColonIndex = captchaToken.indexOf(':');
+  if (firstColonIndex <= 0) {
     return false;
   }
 
-  const signedChallenge = captchaToken.slice(0, separatorIndex);
-  const rawAnswer = captchaToken.slice(separatorIndex + 1).trim();
-  const parsedAnswer = Number(rawAnswer);
-
-  if (!Number.isInteger(parsedAnswer)) {
-    return false;
-  }
+  const signedChallenge = captchaToken.slice(0, firstColonIndex);
+  const proofSegment = captchaToken.slice(firstColonIndex + 1).trim();
 
   const parts = signedChallenge.split('.');
   if (parts.length !== 2) {
@@ -97,7 +97,19 @@ export function verifyCaptchaToken(captchaToken: string): boolean {
       return false;
     }
 
-    return payload.expectedAnswer === parsedAnswer;
+    // Modo moderno: checkbox "Não sou um robô"
+    if (payload.mode === 'checkbox') {
+      const [marker, rawMs] = proofSegment.split(':');
+      if (marker !== 'human') {
+        return false;
+      }
+      const interactionMs = Number(rawMs ?? '0');
+      return Number.isFinite(interactionMs) && interactionMs >= 0 && interactionMs <= CAPTCHA_TTL_MS;
+    }
+
+    // Retrocompatibilidade para desafios legados assinados
+    const parsedAnswer = Number(proofSegment);
+    return Number.isInteger(parsedAnswer) && payload.expectedAnswer === parsedAnswer;
   } catch {
     return false;
   }

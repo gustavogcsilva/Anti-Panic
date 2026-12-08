@@ -27,6 +27,8 @@ import {
 import { normalizeScheduledActivities, ScheduledActivityPeriod } from './onboarding.service';
 import { normalizeTrustedContacts, TrustedContact } from './preferences.service';
 import {
+  AdaptiveFollowUpResult,
+  MAX_WHATSAPP_EXCHANGES_PER_EVENT,
   PostArrivalDispatchResult,
   WhatsAppProactiveService,
 } from './whatsappProactive.service';
@@ -86,6 +88,22 @@ export interface ProcessWhatsappReplyInput {
   messageText: string;
   externalContextLabel?: string;
   sourceChannel?: 'WHATSAPP' | 'APP';
+  exchangeCount?: number;
+}
+
+export interface ProcessWhatsappReplyResult extends AnalyzeSessionResult {
+  focusedNodeId: string | null;
+  deepLink: string | null;
+  whatsappFinalReply: string;
+  tokenBudgetCapped: boolean;
+  maxExchangesPerEvent: number;
+  scheduledFollowUp: AdaptiveFollowUpResult | null;
+}
+
+export interface ScheduleFollowUpInput {
+  intensity: number;
+  contextLabel?: string;
+  referenceTime?: string;
 }
 
 export interface RoutineSummaryResult {
@@ -1995,18 +2013,57 @@ export class NeuralService {
   }
 
   /**
-   * Processa a resposta do usuário no WhatsApp (ou no app) após retornar para casa,
-   * acionando o motor Gemini com proteção contra Prompt Injection e detecção de criticalRisk,
-   * e enriquecendo a Rede Neural com o contexto da saída externa.
+   * Processa a resposta do usuário no WhatsApp (ou no app) em fluxo enxuto (máx. 1–2 trocas por evento),
+   * acionando o motor Gemini em 1 única chamada JSON estruturada (com proteção contra Prompt Injection
+   * e detecção de criticalRisk), salvando o nó/aresta e retornando o deep link direto para a Rede Neural 3D
+   * + agendamento adaptativo de follow-up (2h para intensidade >= 7, 3h para 1–6).
    */
   public async processWhatsappReply(
     userId: string,
     input: ProcessWhatsappReplyInput
-  ): Promise<AnalyzeSessionResult> {
-    const profile = await this.prisma.userProfile.findUnique({ where: { userId } });
+  ): Promise<ProcessWhatsappReplyResult> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { profile: true, preferences: true },
+    });
+    const profile = user?.profile ?? null;
+    const whatsappService = new WhatsAppProactiveService();
+
+    const exchangeCount = Math.max(1, Math.floor(input.exchangeCount ?? 1));
+    if (exchangeCount > MAX_WHATSAPP_EXCHANGES_PER_EVENT) {
+      const latestNode = await this.prisma.neuralNode.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+      });
+      const fallbackNodeId = latestNode[0]?.id ?? null;
+      const deepLink = fallbackNodeId
+        ? whatsappService.buildNeuralFocusDeepLink(fallbackNodeId)
+        : null;
+
+      return {
+        analyzedMessagesCount: 0,
+        usedFallback: false,
+        promptInjectionDetected: false,
+        sessionSummary: 'Limite de trocas curtas atingido para economia de tokens.',
+        criticalRisk: false,
+        criticalAlert: null,
+        createdNodes: [],
+        upsertedEdges: [],
+        focusedNodeId: fallbackNodeId,
+        deepLink,
+        whatsappFinalReply: deepLink
+          ? `Já salvei tudo por aqui para economizar sua cota! Acompanhe sua Rede Neural 3D em: ${deepLink}`
+          : 'Já salvei tudo por aqui para economizar sua cota! Quando quiser continuar, abra o app Respira.',
+        tokenBudgetCapped: true,
+        maxExchangesPerEvent: MAX_WHATSAPP_EXCHANGES_PER_EVENT,
+        scheduledFollowUp: null,
+      };
+    }
+
     const presence = normalizePresenceState(profile?.presenceState);
     const contextLabel = sanitizePlainText(
-      input.externalContextLabel || presence.lastExternalLabel || 'Saída externa',
+      input.externalContextLabel || presence.lastExternalLabel || 'Saída com amigos',
       120
     );
     const cleanMessage = sanitizePlainText(input.messageText, 2500);
@@ -2017,7 +2074,7 @@ export class NeuralService {
     const transcript: SessionTranscriptMessage[] = [
       {
         remetente: 'FRIEND',
-        conteudoTexto: `Check-in pós-chegada em casa (${contextLabel}): chegou bem? Como foi a saída e quer desabafar sobre algo?`,
+        conteudoTexto: `Check-in pós-chegada (${contextLabel}): como foi lá e como você está se sentindo agora?`,
       },
       {
         remetente: 'USER',
@@ -2027,43 +2084,108 @@ export class NeuralService {
 
     const result = await this.analyzeSession(userId, { messages: transcript });
 
-    // Garante registro de um nó de check-in do canal WhatsApp caso a resposta tenha sido muito curta
+    const savedLocations = normalizeSavedLocations(profile?.savedLocations ?? []);
+    const homeLoc = savedLocations.find((l) => l.category === 'RESIDENCIA');
+
+    // Garante sempre ao menos 1 nó focado com o contexto do local e descrição simples
     if (result.createdNodes.length === 0) {
-      const savedLocations = normalizeSavedLocations(profile?.savedLocations ?? []);
-      const homeLoc = savedLocations.find((l) => l.category === 'RESIDENCIA');
       const created = await this.prisma.neuralNode.create({
         data: {
           userId,
           type: 'MOOD_CHECK',
           label: sanitizePlainText(
-            `Conversa no ${input.sourceChannel === 'APP' ? 'App' : 'WhatsApp'} pós-chegada`,
+            `${contextLabel} (${input.sourceChannel === 'APP' ? 'App' : 'WhatsApp'})`,
             160
           ),
           description: sanitizePlainText(cleanMessage, 500),
-          intensity: result.criticalRisk ? 10 : 6,
+          intensity: result.criticalRisk ? 10 : 5,
           metadata: {
             source: 'whatsapp_reply',
             status: 'confirmed',
             externalOriginLabel: contextLabel,
             promptInjectionDetected: result.promptInjectionDetected,
-            ...(homeLoc
-              ? {
-                  location: {
-                    locationId: homeLoc.id,
-                    category: 'RESIDENCIA',
-                    name: homeLoc.name,
+            location: {
+              ...(homeLoc ? { locationId: homeLoc.id, category: 'RESIDENCIA' } : {}),
+              name: contextLabel,
+              ...(homeLoc
+                ? {
                     approxCoords: formatApproxCoords(homeLoc.latitude, homeLoc.longitude),
-                    confirmedBy: 'manual',
-                  },
-                }
-              : {}),
+                  }
+                : {}),
+              confirmedBy: 'manual',
+            },
           } as Prisma.InputJsonValue,
         },
       });
       result.createdNodes.push(created);
     }
 
-    return result;
+    const focusedNode = result.createdNodes[0];
+    const maxIntensity = result.createdNodes.reduce(
+      (max, n) => Math.max(max, n.intensity),
+      result.criticalRisk ? 10 : 5
+    );
+
+    const { text: whatsappFinalReply, deepLink } = whatsappService.buildConciseFinalReply({
+      nodeId: focusedNode.id,
+      summarySentence: result.sessionSummary || focusedNode.label,
+      criticalRisk: result.criticalRisk,
+    });
+
+    const firstName = user?.nome.trim().split(/\s+/)[0] || 'você';
+    const friendName = user?.preferences?.nomeAmigo?.trim() || 'Respira';
+    const scheduledFollowUp = await whatsappService.scheduleAdaptiveFollowUp({
+      userFirstName: firstName,
+      friendName,
+      whatsappPhone: profile?.whatsappPhone ?? null,
+      intensity: maxIntensity,
+      contextLabel: focusedNode.label,
+    });
+
+    return {
+      ...result,
+      focusedNodeId: focusedNode.id,
+      deepLink,
+      whatsappFinalReply,
+      tokenBudgetCapped: false,
+      maxExchangesPerEvent: MAX_WHATSAPP_EXCHANGES_PER_EVENT,
+      scheduledFollowUp,
+    };
+  }
+
+  /**
+   * Agenda follow-up proativo adaptativo pós-desabafo/crise:
+   * - Intensidade alta (7 a 10): 2 horas
+   * - Intensidade leve/moderada (1 a 6): 3 horas
+   */
+  public async scheduleFollowUpAfterEvent(
+    userId: string,
+    input: ScheduleFollowUpInput
+  ): Promise<AdaptiveFollowUpResult> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { profile: true, preferences: true },
+    });
+    if (!user) {
+      throw new AppError('Usuário não encontrado.', 404);
+    }
+
+    const whatsappService = new WhatsAppProactiveService();
+    const firstName = user.nome.trim().split(/\s+/)[0] || 'você';
+    const friendName = user.preferences?.nomeAmigo?.trim() || 'Respira';
+    const referenceTime =
+      input.referenceTime && !Number.isNaN(new Date(input.referenceTime).getTime())
+        ? new Date(input.referenceTime)
+        : new Date();
+
+    return whatsappService.scheduleAdaptiveFollowUp({
+      userFirstName: firstName,
+      friendName,
+      whatsappPhone: user.profile?.whatsappPhone ?? null,
+      intensity: input.intensity,
+      contextLabel: input.contextLabel ?? null,
+      referenceTime,
+    });
   }
 
   /**
