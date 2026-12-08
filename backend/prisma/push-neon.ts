@@ -166,6 +166,12 @@ ALTER TABLE "user_profiles"
 ALTER TABLE "user_profiles"
     ADD COLUMN IF NOT EXISTS "saved_locations" JSONB NOT NULL DEFAULT '[]'::jsonb;
 
+ALTER TABLE "user_profiles"
+    ADD COLUMN IF NOT EXISTS "whatsapp_phone" VARCHAR(32);
+
+ALTER TABLE "user_profiles"
+    ADD COLUMN IF NOT EXISTS "presence_state" JSONB NOT NULL DEFAULT '{}'::jsonb;
+
 CREATE TABLE IF NOT EXISTS "neural_nodes" (
     "id" UUID NOT NULL,
     "user_id" UUID NOT NULL,

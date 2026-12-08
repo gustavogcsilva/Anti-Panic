@@ -64,6 +64,22 @@ const locationPingSchema = z
       .max(180, 'Longitude deve estar entre -180 e 180.'),
     accuracy: z.number().finite().min(0).max(10000).optional(),
     timestamp: z.string().datetime().optional(),
+    externalPlaceHint: z.string().trim().max(120).optional(),
+    accommodationDelayMinutes: z.number().int().min(5).max(15).optional(),
+  })
+  .strict();
+
+const routineSummaryQuerySchema = z
+  .object({
+    days: z.coerce.number().int().min(1).max(90).optional(),
+  })
+  .strict();
+
+const whatsappReplySchema = z
+  .object({
+    messageText: z.string().trim().min(1, 'Informe a mensagem de resposta.').max(2500),
+    externalContextLabel: z.string().trim().max(120).optional(),
+    sourceChannel: z.enum(['WHATSAPP', 'APP']).optional(),
   })
   .strict();
 
@@ -168,6 +184,44 @@ export class NeuralController {
 
       const parsed = autocompleteRoutineSchema.parse(req.body ?? {});
       const result = await this.neuralService.autocompleteRoutine(req.user.id, parsed);
+
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getRoutineSummary(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const parsed = routineSummaryQuerySchema.parse(req.query);
+      const summary = await this.neuralService.getRoutineSummary(req.user.id, parsed.days);
+
+      res.status(200).json(summary);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async processWhatsappReply(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const parsed = whatsappReplySchema.parse(req.body ?? {});
+      const result = await this.neuralService.processWhatsappReply(req.user.id, parsed);
 
       res.status(200).json(result);
     } catch (error) {

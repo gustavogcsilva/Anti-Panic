@@ -13,6 +13,7 @@ import type {
   NeuralNodeType,
   OnDemandSuggestionType,
   RandomArtistTrackResponse,
+  RoutineSummaryResponse,
   SavedLocation,
   ScheduledActivity,
   ScheduledActivityPeriod,
@@ -305,6 +306,7 @@ export const api = {
     scheduledActivities: ScheduledActivity[];
     locationPermissionEnabled?: boolean;
     savedLocations?: SavedLocation[];
+    whatsappPhone?: string | null;
   }) =>
     request<{
       profile: UserProfile;
@@ -318,9 +320,25 @@ export const api = {
   updateOnboardingLocations: (payload: {
     locationPermissionEnabled: boolean;
     savedLocations: SavedLocation[];
+    whatsappPhone?: string | null;
   }) =>
     request<{ profile: UserProfile }>('/api/onboarding/locations', {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getRoutineSummary: (days = 7) =>
+    request<RoutineSummaryResponse>(`/api/routine/summary?days=${encodeURIComponent(String(days))}`, {
+      method: 'GET',
+    }),
+
+  sendWhatsappReply: (payload: {
+    messageText: string;
+    externalContextLabel?: string;
+    sourceChannel?: 'WHATSAPP' | 'APP';
+  }) =>
+    request<AnalyzeSessionResponse>('/api/routine/whatsapp-reply', {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
 

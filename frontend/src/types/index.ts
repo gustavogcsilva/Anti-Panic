@@ -29,8 +29,12 @@ export interface ScheduledActivity {
   time?: string;
 }
 
+export type LocationCategory = 'RESIDENCIA' | 'TRABALHO' | 'OUTRO';
+export type PresenceZone = 'RESIDENCIA' | 'TRABALHO' | 'EXTERNAL' | 'UNKNOWN';
+
 export interface SavedLocation {
   id: string;
+  category?: LocationCategory;
   name: string;
   activity?: string;
   latitude: number;
@@ -39,8 +43,20 @@ export interface SavedLocation {
   addressLabel?: string;
 }
 
+export interface UserPresenceState {
+  lastZone: PresenceZone;
+  leftHomeAt: string | null;
+  lastExternalLabel: string | null;
+  lastExternalCoords: string | null;
+  lastArrivalHomeAt: string | null;
+  lastProactiveWhatsappAt: string | null;
+  pendingCheckinScheduledFor: string | null;
+  lastProactiveMessagePreview: string | null;
+}
+
 export interface NodeLocationMetadata {
   locationId?: string;
+  category?: LocationCategory;
   name: string;
   addressLabel?: string | null;
   approxCoords?: string;
@@ -57,9 +73,53 @@ export interface UserProfile {
   scheduledActivities: ScheduledActivity[];
   locationPermissionEnabled?: boolean;
   savedLocations?: SavedLocation[];
+  whatsappPhone?: string | null;
+  presenceState?: UserPresenceState;
   onboardingCompleted: boolean;
   criadoEm: string;
   atualizadoEm: string;
+}
+
+export interface RoutineSummaryResponse {
+  periodDays: number;
+  generatedAt: string;
+  baseLocations: {
+    residencia: SavedLocation | null;
+    trabalho: SavedLocation | null;
+    outros: SavedLocation[];
+  };
+  presenceState: UserPresenceState;
+  externalOutings: Array<{
+    id: string;
+    label: string;
+    originLabel: string | null;
+    locationName: string | null;
+    approxCoords: string | null;
+    createdAt: string;
+  }>;
+  whatsappCheckins: Array<{
+    id: string;
+    label: string;
+    description: string | null;
+    createdAt: string;
+    source: string;
+  }>;
+  counts: {
+    habits: number;
+    triggers: number;
+    crises: number;
+    solutions: number;
+    moodChecks: number;
+    externalOutings: number;
+    whatsappCheckins: number;
+  };
+  highlights: {
+    habits: Array<{ id: string; label: string; intensity: number; locationName: string | null }>;
+    triggers: Array<{ id: string; label: string; intensity: number }>;
+    solutions: Array<{ id: string; label: string; intensity: number }>;
+  };
+  recommendations: string[];
+  predictiveMetrics: PredictiveMetricsSummary;
 }
 
 export type NeuralNodeType = 'HABIT' | 'TRIGGER' | 'CRISIS' | 'SOLUTION' | 'MOOD_CHECK';

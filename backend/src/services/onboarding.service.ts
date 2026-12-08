@@ -1,6 +1,11 @@
 import { NeuralNode, Prisma, PrismaClient, UserProfile } from '@prisma/client';
 import { AppError } from '../utils/appError';
-import { normalizeSavedLocations, SavedLocation } from '../utils/geofence';
+import {
+  normalizePresenceState,
+  normalizeSavedLocations,
+  SavedLocation,
+  UserPresenceState,
+} from '../utils/geofence';
 import { sanitizePlainText, sanitizeStringArray } from '../utils/sanitize';
 import { NeuralService } from './neural.service';
 
@@ -19,11 +24,13 @@ export interface SaveOnboardingInput {
   scheduledActivities: ScheduledActivity[];
   locationPermissionEnabled?: boolean;
   savedLocations?: SavedLocation[];
+  whatsappPhone?: string | null;
 }
 
 export interface UpdateLocationsInput {
   locationPermissionEnabled: boolean;
   savedLocations: SavedLocation[];
+  whatsappPhone?: string | null;
 }
 
 export interface SerializedUserProfile {
@@ -35,6 +42,8 @@ export interface SerializedUserProfile {
   scheduledActivities: ScheduledActivity[];
   locationPermissionEnabled: boolean;
   savedLocations: SavedLocation[];
+  whatsappPhone: string | null;
+  presenceState: UserPresenceState;
   onboardingCompleted: boolean;
   criadoEm: string;
   atualizadoEm: string;
@@ -90,6 +99,8 @@ export function serializeUserProfile(profile: UserProfile | null): SerializedUse
     scheduledActivities: normalizeScheduledActivities(profile.scheduledActivities),
     locationPermissionEnabled: Boolean(profile.locationPermissionEnabled),
     savedLocations: normalizeSavedLocations(profile.savedLocations),
+    whatsappPhone: profile.whatsappPhone ?? null,
+    presenceState: normalizePresenceState(profile.presenceState),
     onboardingCompleted: profile.onboardingCompleted,
     criadoEm: profile.criadoEm.toISOString(),
     atualizadoEm: profile.atualizadoEm.toISOString(),
@@ -135,6 +146,9 @@ export class OnboardingService {
     const scheduledActivities = normalizeScheduledActivities(input.scheduledActivities ?? []);
     const locationPermissionEnabled = Boolean(input.locationPermissionEnabled);
     const savedLocations = normalizeSavedLocations(input.savedLocations ?? []);
+    const whatsappPhone = input.whatsappPhone
+      ? sanitizePlainText(input.whatsappPhone, 32) || null
+      : null;
 
     const savedProfile = await this.prisma.userProfile.upsert({
       where: { userId },
@@ -146,6 +160,7 @@ export class OnboardingService {
         scheduledActivities: scheduledActivities as unknown as Prisma.InputJsonValue,
         locationPermissionEnabled,
         savedLocations: savedLocations as unknown as Prisma.InputJsonValue,
+        whatsappPhone,
         onboardingCompleted: true,
       },
       update: {
@@ -159,6 +174,7 @@ export class OnboardingService {
         ...(input.savedLocations !== undefined
           ? { savedLocations: savedLocations as unknown as Prisma.InputJsonValue }
           : {}),
+        ...(input.whatsappPhone !== undefined ? { whatsappPhone } : {}),
         onboardingCompleted: true,
       },
     });
@@ -192,6 +208,10 @@ export class OnboardingService {
     }
 
     const savedLocations = normalizeSavedLocations(input.savedLocations ?? []);
+    const whatsappPhone =
+      input.whatsappPhone !== undefined
+        ? sanitizePlainText(input.whatsappPhone, 32) || null
+        : undefined;
 
     const savedProfile = await this.prisma.userProfile.upsert({
       where: { userId },
@@ -202,11 +222,13 @@ export class OnboardingService {
         scheduledActivities: [] as unknown as Prisma.InputJsonValue,
         locationPermissionEnabled: Boolean(input.locationPermissionEnabled),
         savedLocations: savedLocations as unknown as Prisma.InputJsonValue,
+        whatsappPhone: whatsappPhone ?? null,
         onboardingCompleted: false,
       },
       update: {
         locationPermissionEnabled: Boolean(input.locationPermissionEnabled),
         savedLocations: savedLocations as unknown as Prisma.InputJsonValue,
+        ...(whatsappPhone !== undefined ? { whatsappPhone } : {}),
       },
     });
 

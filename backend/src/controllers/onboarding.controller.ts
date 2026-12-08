@@ -20,6 +20,7 @@ const scheduledActivitySchema = z
 const savedLocationSchema = z
   .object({
     id: z.string().trim().min(1).max(64),
+    category: z.enum(['RESIDENCIA', 'TRABALHO', 'OUTRO']).default('OUTRO'),
     name: z.string().trim().min(1, 'Informe o nome do local.').max(100),
     activity: z.string().trim().max(120).optional(),
     latitude: z
@@ -50,6 +51,7 @@ const saveOnboardingSchema = z
     scheduledActivities: z.array(scheduledActivitySchema).max(20).default([]),
     locationPermissionEnabled: z.boolean().optional(),
     savedLocations: z.array(savedLocationSchema).max(15).optional(),
+    whatsappPhone: z.string().trim().max(32).nullable().optional(),
   })
   .strict();
 
@@ -57,6 +59,7 @@ const updateLocationsSchema = z
   .object({
     locationPermissionEnabled: z.boolean(),
     savedLocations: z.array(savedLocationSchema).max(15).default([]),
+    whatsappPhone: z.string().trim().max(32).nullable().optional(),
   })
   .strict();
 

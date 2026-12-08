@@ -7,6 +7,7 @@ import { neuralRouter } from './neural.routes';
 import { onboardingRouter } from './onboarding.routes';
 import { panicLogRouter } from './panicLog.routes';
 import { preferencesRouter } from './preferences.routes';
+import { routineRouter } from './routine.routes';
 
 const router = Router();
 
@@ -24,5 +25,6 @@ router.use('/api/chat', chatRouter);
 router.use('/api/onboarding', onboardingRouter);
 router.use('/api/users/onboarding', onboardingRouter);
 router.use('/api/neural', neuralRouter);
+router.use('/api/routine', routineRouter);
 
 export { router };

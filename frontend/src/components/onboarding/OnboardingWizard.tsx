@@ -118,6 +118,9 @@ export function OnboardingWizard({
   const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(
     user?.profile?.savedLocations ?? []
   );
+  const [whatsappPhone, setWhatsappPhone] = useState<string>(
+    user?.profile?.whatsappPhone ?? ''
+  );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -239,6 +242,7 @@ export function OnboardingWizard({
         scheduledActivities: finalActivities,
         locationPermissionEnabled,
         savedLocations,
+        whatsappPhone: whatsappPhone.trim() || null,
       });
 
       updateLocalProfile(response.profile);
@@ -553,6 +557,8 @@ export function OnboardingWizard({
                 onTogglePermission={setLocationPermissionEnabled}
                 savedLocations={savedLocations}
                 onChangeLocations={setSavedLocations}
+                whatsappPhone={whatsappPhone}
+                onChangeWhatsappPhone={setWhatsappPhone}
                 suggestedActivity={activities[0]?.activity}
               />
             </div>

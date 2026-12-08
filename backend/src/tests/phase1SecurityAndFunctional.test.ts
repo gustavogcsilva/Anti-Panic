@@ -12,6 +12,7 @@ import { OnboardingController } from '../controllers/onboarding.controller';
 import { errorMiddleware } from '../middlewares/error.middleware';
 import { createNeuralRouter } from '../routes/neural.routes';
 import { createOnboardingRouter } from '../routes/onboarding.routes';
+import { createRoutineRouter } from '../routes/routine.routes';
 import { NeuralService } from '../services/neural.service';
 import { OnboardingService } from '../services/onboarding.service';
 import { calculateDistanceMeters } from '../utils/geofence';
@@ -40,6 +41,8 @@ interface InMemoryProfile {
   scheduledActivities: unknown;
   locationPermissionEnabled: boolean;
   savedLocations: unknown;
+  whatsappPhone: string | null;
+  presenceState: unknown;
   onboardingCompleted: boolean;
   criadoEm: Date;
   atualizadoEm: Date;
@@ -94,6 +97,17 @@ function createInMemoryPrisma() {
     },
     userProfile: {
       findUnique: async ({ where }: any) => profiles.get(where.userId) ?? null,
+      update: async ({ where, data }: any) => {
+        const existing = profiles.get(where.userId);
+        if (!existing) throw new Error(`Profile for ${where.userId} not found`);
+        const updated: InMemoryProfile = {
+          ...existing,
+          ...data,
+          atualizadoEm: nextDate(),
+        };
+        profiles.set(where.userId, updated);
+        return updated;
+      },
       upsert: async ({ where, create, update }: any) => {
         const existing = profiles.get(where.userId);
         const now = nextDate();
@@ -115,6 +129,8 @@ function createInMemoryPrisma() {
           scheduledActivities: create.scheduledActivities ?? [],
           locationPermissionEnabled: Boolean(create.locationPermissionEnabled),
           savedLocations: create.savedLocations ?? [],
+          whatsappPhone: create.whatsappPhone ?? null,
+          presenceState: create.presenceState ?? {},
           onboardingCompleted: Boolean(create.onboardingCompleted),
           criadoEm: now,
           atualizadoEm: now,
@@ -298,6 +314,7 @@ async function runPhase1Suite() {
   testApp.use('/api/onboarding', createOnboardingRouter(onboardingController));
   testApp.use('/api/users/onboarding', createOnboardingRouter(onboardingController));
   testApp.use('/api/neural', createNeuralRouter(neuralController));
+  testApp.use('/api/routine', createRoutineRouter(neuralController));
   testApp.use(errorMiddleware);
 
   const server = http.createServer(testApp);
@@ -361,9 +378,29 @@ async function runPhase1Suite() {
           { activity: 'Leitura relaxante', period: 'NOITE', time: '22:00' },
         ],
         locationPermissionEnabled: true,
+        whatsappPhone: '+5511999991111',
         savedLocations: [
           {
+            id: 'loc-home-1',
+            category: 'RESIDENCIA',
+            name: 'Minha Residência',
+            latitude: -23.541,
+            longitude: -46.642,
+            radiusMeters: 150,
+            addressLabel: 'Consolação, São Paulo',
+          },
+          {
+            id: 'loc-work-1',
+            category: 'TRABALHO',
+            name: 'Escritório Central',
+            latitude: -23.562,
+            longitude: -46.655,
+            radiusMeters: 150,
+            addressLabel: 'Bela Vista, São Paulo',
+          },
+          {
             id: gymLocationId,
+            category: 'OUTRO',
             name: 'Academia Respira Fit',
             activity: 'Treino Funcional',
             latitude: -23.55052,
@@ -954,7 +991,8 @@ async function runPhase1Suite() {
         savedLocations: [
           {
             id: 'loc-xss',
-            name: '<script>alert(1)</script>Academia Segura',
+            category: 'RESIDENCIA',
+            name: '<script>alert(1)</script>Casa Segura',
             activity: '<img src=x onerror=alert(1)>Treino',
             latitude: -22.9068,
             longitude: -43.1729,
@@ -972,7 +1010,114 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Isolamento de geofence por userId e sanitização XSS em locais validados.');
 
-    console.log(`\n✅ TODOS OS ${passed}/16 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
+    console.log('▶ [FUNCIONAL 10/11] Transição fora de casa -> retorno à RESIDENCIA dispara check-in WhatsApp com cooldown...');
+    // 1. Usuário A sai de casa para um restaurante externo
+    const outingPing = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        latitude: -23.588,
+        longitude: -46.682,
+        externalPlaceHint: 'Restaurante com amigos',
+      },
+    });
+    assert.strictEqual(outingPing.status, 200);
+    assert.strictEqual(outingPing.data.homeTransition.currentZone, 'EXTERNAL');
+    assert.strictEqual(outingPing.data.homeTransition.returnedHomeAfterOuting, false);
+
+    // 2. Usuário A retorna ao raio da RESIDENCIA -> deve agendar/disparar WhatsApp pós-chegada (10 min)
+    const returnHomePing = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        latitude: -23.5411,
+        longitude: -46.6421,
+        accommodationDelayMinutes: 10,
+      },
+    });
+    assert.strictEqual(returnHomePing.status, 200);
+    assert.strictEqual(returnHomePing.data.homeTransition.returnedHomeAfterOuting, true);
+    assert.strictEqual(returnHomePing.data.homeTransition.cooldownActive, false);
+    assert.ok(returnHomePing.data.homeTransition.whatsappCheckin?.dispatched);
+    assert.strictEqual(returnHomePing.data.homeTransition.whatsappCheckin.delayMinutes, 10);
+    assert.ok(
+      returnHomePing.data.homeTransition.whatsappCheckin.messageText.includes(
+        'Restaurante com amigos'
+      )
+    );
+
+    // 3. Simula oscilação de GPS saindo e voltando dentro da janela de cooldown (2h) -> NÃO pode reenviar!
+    await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: { latitude: -23.59, longitude: -46.68 },
+    });
+    const cooldownReturnPing = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: { latitude: -23.541, longitude: -46.642 },
+    });
+    assert.strictEqual(cooldownReturnPing.status, 200);
+    assert.strictEqual(cooldownReturnPing.data.homeTransition.cooldownActive, true);
+    assert.strictEqual(cooldownReturnPing.data.homeTransition.whatsappCheckin, null);
+    passed += 1;
+    console.log('  ✔ Transição fora de casa -> retorno à residência + disparo WhatsApp + cooldown validados.');
+
+    console.log('▶ [FUNCIONAL 11/11] Resposta pós-chegada no WhatsApp + GET /api/routine/summary consolidado...');
+    nextGeminiResponsePayload = {
+      sessionSummary: 'Voltou bem do restaurante, sentiu leve cansaço e relaxou com música.',
+      criticalRisk: false,
+      criticalRiskReason: '',
+      nodes: [
+        {
+          tempId: 'n_wa',
+          type: 'MOOD_CHECK',
+          label: 'Chegou bem após encontro com amigos',
+          description: 'Relatou leve cansaço social, mas sensação positiva ao chegar em casa.',
+          intensity: 6,
+          timeOfDay: 'NOITE',
+          dominantEmotion: 'alívio',
+          missedRoutineActivity: false,
+          solutionWorked: null,
+          avoidedPhone: null,
+        },
+      ],
+      edges: [],
+    };
+    const waReplyRes = await requestJson(baseUrl, '/api/routine/whatsapp-reply', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        messageText: 'Cheguei bem sim! O jantar foi ótimo, só fiquei um pouco cansada no final.',
+        externalContextLabel: 'Restaurante com amigos',
+        sourceChannel: 'WHATSAPP',
+      },
+    });
+    assert.strictEqual(waReplyRes.status, 200);
+    assert.strictEqual(waReplyRes.data.criticalRisk, false);
+    assert.ok(waReplyRes.data.createdNodes.length >= 1);
+
+    const summaryRes = await requestJson(baseUrl, '/api/routine/summary?days=7', {
+      token: tokenA,
+    });
+    assert.strictEqual(summaryRes.status, 200);
+    assert.strictEqual(summaryRes.data.baseLocations.residencia.name, 'Minha Residência');
+    assert.strictEqual(summaryRes.data.baseLocations.trabalho.name, 'Escritório Central');
+    assert.ok(summaryRes.data.counts.externalOutings >= 1);
+    assert.ok(summaryRes.data.counts.whatsappCheckins >= 1);
+    assert.ok(summaryRes.data.recommendations.length >= 1);
+
+    // IDOR em /api/routine/summary bloqueado pelo Zod .strict()
+    const idorSummary = await requestJson(
+      baseUrl,
+      `/api/routine/summary?userId=${encodeURIComponent(userAId)}`,
+      { token: tokenB }
+    );
+    assert.strictEqual(idorSummary.status, 400);
+    passed += 1;
+    console.log('  ✔ Resposta pós-chegada no WhatsApp, Resumo Total da Rotina e proteção IDOR validados.');
+
+    console.log(`\n✅ TODOS OS ${passed}/18 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
   } finally {
     global.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

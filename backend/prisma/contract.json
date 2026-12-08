@@ -1227,6 +1227,13 @@
                   "kind": "scalar"
                 }
               },
+              "presenceState": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/jsonb@1",
+                  "kind": "scalar"
+                }
+              },
               "savedLocations": {
                 "nullable": false,
                 "type": {
@@ -1246,6 +1253,16 @@
                 "type": {
                   "codecId": "pg/uuid@1",
                   "kind": "scalar"
+                }
+              },
+              "whatsappPhone": {
+                "nullable": true,
+                "type": {
+                  "codecId": "sql/varchar@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "length": 32
+                  }
                 }
               }
             },
@@ -1293,6 +1310,9 @@
                 "onboardingCompleted": {
                   "column": "onboarding_completed"
                 },
+                "presenceState": {
+                  "column": "presence_state"
+                },
                 "savedLocations": {
                   "column": "saved_locations"
                 },
@@ -1301,6 +1321,9 @@
                 },
                 "userId": {
                   "column": "user_id"
+                },
+                "whatsappPhone": {
+                  "column": "whatsapp_phone"
                 }
               },
               "namespaceId": "public",
@@ -2187,6 +2210,15 @@
                   },
                   "nullable": false
                 },
+                "presence_state": {
+                  "codecId": "pg/jsonb@1",
+                  "dataType": "pg/jsonb",
+                  "default": {
+                    "kind": "literal",
+                    "value": {}
+                  },
+                  "nullable": false
+                },
                 "saved_locations": {
                   "codecId": "pg/jsonb@1",
                   "dataType": "pg/jsonb",
@@ -2209,6 +2241,14 @@
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
                   "nullable": false
+                },
+                "whatsapp_phone": {
+                  "codecId": "sql/varchar@1",
+                  "dataType": "pg/varchar",
+                  "nullable": true,
+                  "typeParams": {
+                    "length": 32
+                  }
                 }
               },
               "foreignKeys": [
@@ -2371,7 +2411,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "45265fdbfadff9a868f96874c9dd7667e3c4af9c43da2bc24afdceaf96dc1002"
+    "storageHash": "6693eb54f0f6dbe62867faacf52421bbc3b61e1a93703623c472f24670f50646"
   },
   "execution": {
     "executionHash": "14354c239995e50cb14ce6b2055a22e529635966a1f7483b77edeed67f1896b3",

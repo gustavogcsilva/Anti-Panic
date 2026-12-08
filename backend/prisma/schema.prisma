@@ -130,6 +130,8 @@ model UserProfile {
   scheduledActivities       Json     @default("[]") @map("scheduled_activities")
   locationPermissionEnabled Boolean  @default(false) @map("location_permission_enabled")
   savedLocations            Json     @default("[]") @map("saved_locations")
+  whatsappPhone             String?  @map("whatsapp_phone") @db.VarChar(32)
+  presenceState             Json     @default("{}") @map("presence_state")
   onboardingCompleted       Boolean  @default(false) @map("onboarding_completed")
   criadoEm                  DateTime @default(now()) @map("criado_em")
   atualizadoEm              DateTime @updatedAt @map("atualizado_em")

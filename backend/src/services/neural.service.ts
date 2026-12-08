@@ -13,7 +13,11 @@ import { AppError } from '../utils/appError';
 import {
   formatApproxCoords,
   isWithinGeofence,
+  normalizePresenceState,
   normalizeSavedLocations,
+  PresenceZone,
+  SavedLocation,
+  UserPresenceState,
 } from '../utils/geofence';
 import {
   detectPromptInjectionAttempt,
@@ -22,6 +26,10 @@ import {
 } from '../utils/sanitize';
 import { normalizeScheduledActivities, ScheduledActivityPeriod } from './onboarding.service';
 import { normalizeTrustedContacts, TrustedContact } from './preferences.service';
+import {
+  PostArrivalDispatchResult,
+  WhatsAppProactiveService,
+} from './whatsappProactive.service';
 
 export interface SessionTranscriptMessage {
   remetente: 'USER' | 'FRIEND';
@@ -39,6 +47,8 @@ export interface LocationPingInput {
   longitude: number;
   accuracy?: number;
   timestamp?: string;
+  externalPlaceHint?: string;
+  accommodationDelayMinutes?: number;
 }
 
 export interface AutocompleteRoutineInput {
@@ -50,15 +60,74 @@ export interface AutocompleteRoutineInput {
   }>;
 }
 
+export interface HomeTransitionEvent {
+  previousZone: PresenceZone;
+  currentZone: PresenceZone;
+  returnedHomeAfterOuting: boolean;
+  externalOriginLabel: string | null;
+  cooldownActive: boolean;
+  whatsappCheckin: PostArrivalDispatchResult | null;
+}
+
 export interface LocationPingResult {
   matchedLocations: Array<{
     locationId: string;
+    category: 'RESIDENCIA' | 'TRABALHO' | 'OUTRO';
     name: string;
     distanceMeters: number;
     alreadyConfirmedToday: boolean;
   }>;
+  homeTransition: HomeTransitionEvent | null;
   createdNodes: NeuralNode[];
   upsertedEdges: NeuralEdge[];
+}
+
+export interface ProcessWhatsappReplyInput {
+  messageText: string;
+  externalContextLabel?: string;
+  sourceChannel?: 'WHATSAPP' | 'APP';
+}
+
+export interface RoutineSummaryResult {
+  periodDays: number;
+  generatedAt: string;
+  baseLocations: {
+    residencia: SavedLocation | null;
+    trabalho: SavedLocation | null;
+    outros: SavedLocation[];
+  };
+  presenceState: UserPresenceState;
+  externalOutings: Array<{
+    id: string;
+    label: string;
+    originLabel: string | null;
+    locationName: string | null;
+    approxCoords: string | null;
+    createdAt: string;
+  }>;
+  whatsappCheckins: Array<{
+    id: string;
+    label: string;
+    description: string | null;
+    createdAt: string;
+    source: string;
+  }>;
+  counts: {
+    habits: number;
+    triggers: number;
+    crises: number;
+    solutions: number;
+    moodChecks: number;
+    externalOutings: number;
+    whatsappCheckins: number;
+  };
+  highlights: {
+    habits: Array<{ id: string; label: string; intensity: number; locationName: string | null }>;
+    triggers: Array<{ id: string; label: string; intensity: number }>;
+    solutions: Array<{ id: string; label: string; intensity: number }>;
+  };
+  recommendations: string[];
+  predictiveMetrics: PredictiveMetricsSummary;
 }
 
 export interface AutocompleteRoutineResult {
@@ -1584,19 +1653,23 @@ export class NeuralService {
 
   /**
    * Recebe um ping de geolocalização do usuário autenticado, verifica proximidade (geofence)
-   * contra os locais salvos do próprio usuário e confirma presença automaticamente sem duplicar no dia.
+   * contra os locais salvos do próprio usuário, confirma presença automaticamente sem duplicar no dia
+   * e monitora transições "fora de casa -> retorno à RESIDENCIA" para disparar o check-in pós-chegada no WhatsApp.
    */
   public async recordLocationPing(
     userId: string,
     input: LocationPingInput
   ): Promise<LocationPingResult> {
-    const profile = await this.prisma.userProfile.findUnique({
-      where: { userId },
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { profile: true, preferences: true },
     });
 
-    if (!profile || !profile.locationPermissionEnabled) {
+    const profile = user?.profile ?? null;
+    if (!user || !profile || !profile.locationPermissionEnabled) {
       return {
         matchedLocations: [],
+        homeTransition: null,
         createdNodes: [],
         upsertedEdges: [],
       };
@@ -1606,6 +1679,7 @@ export class NeuralService {
     if (savedLocations.length === 0) {
       return {
         matchedLocations: [],
+        homeTransition: null,
         createdNodes: [],
         upsertedEdges: [],
       };
@@ -1618,19 +1692,98 @@ export class NeuralService {
     const dateKey = this.getLocalDateKey(referenceDate);
     const startOfDay = this.getStartOfDay(referenceDate);
 
-    const hits = savedLocations
-      .map((loc) => ({
-        location: loc,
-        ...isWithinGeofence(input.latitude, input.longitude, loc),
-      }))
-      .filter((item) => item.inside);
+    const evaluated = savedLocations.map((loc) => ({
+      location: loc,
+      ...isWithinGeofence(input.latitude, input.longitude, loc),
+    }));
+    const hits = evaluated.filter((item) => item.inside);
 
-    if (hits.length === 0) {
-      return {
-        matchedLocations: [],
-        createdNodes: [],
-        upsertedEdges: [],
-      };
+    const homeLoc = savedLocations.find((l) => l.category === 'RESIDENCIA') ?? null;
+    const workLoc = savedLocations.find((l) => l.category === 'TRABALHO') ?? null;
+    const homeHit = homeLoc ? hits.find((h) => h.location.id === homeLoc.id) : undefined;
+    const workHit = workLoc ? hits.find((h) => h.location.id === workLoc.id) : undefined;
+    const nonHomeHits = hits.filter((h) => h.location.category !== 'RESIDENCIA');
+
+    const prevPresence = normalizePresenceState(profile.presenceState);
+    const currentZone: PresenceZone = homeHit
+      ? 'RESIDENCIA'
+      : workHit
+        ? 'TRABALHO'
+        : 'EXTERNAL';
+
+    const whatsappService = new WhatsAppProactiveService();
+    let homeTransition: HomeTransitionEvent | null = null;
+    let nextPresence: UserPresenceState = { ...prevPresence, lastZone: currentZone };
+
+    // Máquina de estados de saída e retorno à RESIDENCIA
+    if (homeLoc) {
+      if (currentZone !== 'RESIDENCIA') {
+        const externalPlaceLabel = sanitizePlainText(
+          input.externalPlaceHint ||
+            nonHomeHits[0]?.location.name ||
+            (currentZone === 'TRABALHO' ? workLoc?.name || 'Trabalho' : 'Saída externa'),
+          120
+        );
+        nextPresence = {
+          ...prevPresence,
+          lastZone: currentZone,
+          leftHomeAt: prevPresence.leftHomeAt ?? referenceDate.toISOString(),
+          lastExternalLabel: externalPlaceLabel,
+          lastExternalCoords: formatApproxCoords(input.latitude, input.longitude),
+        };
+        homeTransition = {
+          previousZone: prevPresence.lastZone,
+          currentZone,
+          returnedHomeAfterOuting: false,
+          externalOriginLabel: externalPlaceLabel,
+          cooldownActive: false,
+          whatsappCheckin: null,
+        };
+      } else {
+        const wasOutsideHome =
+          prevPresence.lastZone === 'EXTERNAL' || prevPresence.lastZone === 'TRABALHO';
+        const cooldownActive = whatsappService.isWithinCooldown(
+          prevPresence.lastProactiveWhatsappAt,
+          referenceDate
+        );
+
+        let dispatchResult: PostArrivalDispatchResult | null = null;
+        if (wasOutsideHome && !cooldownActive) {
+          const firstName = user.nome.trim().split(/\s+/)[0] || 'você';
+          const friendName = user.preferences?.nomeAmigo?.trim() || 'Respira';
+          dispatchResult = await whatsappService.schedulePostArrivalCheckin({
+            userFirstName: firstName,
+            friendName,
+            whatsappPhone: profile.whatsappPhone ?? null,
+            externalLabel: prevPresence.lastExternalLabel,
+            arrivalTime: referenceDate,
+            delayMinutes: input.accommodationDelayMinutes,
+          });
+        }
+
+        nextPresence = {
+          ...prevPresence,
+          lastZone: 'RESIDENCIA',
+          lastArrivalHomeAt: referenceDate.toISOString(),
+          leftHomeAt: null,
+          ...(dispatchResult
+            ? {
+                lastProactiveWhatsappAt: referenceDate.toISOString(),
+                pendingCheckinScheduledFor: dispatchResult.scheduledFor,
+                lastProactiveMessagePreview: dispatchResult.messageText.slice(0, 360),
+              }
+            : {}),
+        };
+
+        homeTransition = {
+          previousZone: prevPresence.lastZone,
+          currentZone: 'RESIDENCIA',
+          returnedHomeAfterOuting: wasOutsideHome,
+          externalOriginLabel: prevPresence.lastExternalLabel,
+          cooldownActive: wasOutsideHome && cooldownActive,
+          whatsappCheckin: dispatchResult,
+        };
+      }
     }
 
     const todaysHabits = await this.prisma.neuralNode.findMany({
@@ -1673,6 +1826,17 @@ export class NeuralService {
     const upsertedEdges: NeuralEdge[] = [];
 
     await this.prisma.$transaction(async (tx) => {
+      // Atualiza presenceState persistido no perfil do usuário
+      if (homeLoc) {
+        await tx.userProfile.update({
+          where: { userId },
+          data: {
+            presenceState: nextPresence as unknown as Prisma.InputJsonValue,
+          },
+        });
+      }
+
+      // 1. Registra nós HABIT para locais de atividade (TRABALHO / OUTRO como Academia) sem duplicar no dia
       for (const hit of hits) {
         const label = sanitizePlainText(
           hit.location.activity || hit.location.name,
@@ -1684,12 +1848,16 @@ export class NeuralService {
 
         matchedLocations.push({
           locationId: hit.location.id,
+          category: hit.location.category,
           name: hit.location.name,
           distanceMeters: hit.distanceMeters,
           alreadyConfirmedToday,
         });
 
-        if (alreadyConfirmedToday) continue;
+        // Para RESIDENCIA, o evento relevante é a transição de retorno após saída externa (tratada abaixo)
+        if (hit.location.category === 'RESIDENCIA' || alreadyConfirmedToday) {
+          continue;
+        }
 
         const description = sanitizePlainText(
           `Presença confirmada automaticamente em ${hit.location.name}${
@@ -1707,9 +1875,11 @@ export class NeuralService {
             intensity: 8,
             metadata: {
               source: 'geofence_ping',
+              status: 'confirmed',
               dateKey,
               location: {
                 locationId: hit.location.id,
+                category: hit.location.category,
                 name: hit.location.name,
                 addressLabel: hit.location.addressLabel ?? null,
                 approxCoords: formatApproxCoords(
@@ -1753,12 +1923,281 @@ export class NeuralService {
 
         lastAnchorNodeId = created.id;
       }
+
+      // 2. Se houve retorno à RESIDENCIA após saída externa e disparou check-in pós-chegada no WhatsApp
+      if (homeLoc && homeTransition?.returnedHomeAfterOuting && homeTransition.whatsappCheckin) {
+        const originText = homeTransition.externalOriginLabel
+          ? ` após ${homeTransition.externalOriginLabel}`
+          : '';
+        const arrivalNode = await tx.neuralNode.create({
+          data: {
+            userId,
+            type: 'MOOD_CHECK',
+            label: sanitizePlainText(`Retorno à Residência${originText}`, 160),
+            description: sanitizePlainText(
+              `Check-in proativo no WhatsApp agendado para ${homeTransition.whatsappCheckin.delayMinutes} min após chegada em casa.`,
+              500
+            ),
+            intensity: 6,
+            metadata: {
+              source: 'whatsapp_post_arrival',
+              status: 'confirmed',
+              dateKey,
+              externalOriginLabel: homeTransition.externalOriginLabel,
+              scheduledFor: homeTransition.whatsappCheckin.scheduledFor,
+              location: {
+                locationId: homeLoc.id,
+                category: 'RESIDENCIA',
+                name: homeLoc.name,
+                addressLabel: homeLoc.addressLabel ?? null,
+                approxCoords: formatApproxCoords(homeLoc.latitude, homeLoc.longitude),
+                confirmedBy: 'geofence',
+                distanceMeters: homeHit?.distanceMeters,
+              },
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        createdNodes.push(arrivalNode);
+
+        if (lastAnchorNodeId && lastAnchorNodeId !== arrivalNode.id) {
+          const edge = await tx.neuralEdge.upsert({
+            where: {
+              userId_sourceNodeId_targetNodeId_relationType: {
+                userId,
+                sourceNodeId: lastAnchorNodeId,
+                targetNodeId: arrivalNode.id,
+                relationType: 'CORRELATED_WITH',
+              },
+            },
+            create: {
+              userId,
+              sourceNodeId: lastAnchorNodeId,
+              targetNodeId: arrivalNode.id,
+              relationType: 'CORRELATED_WITH',
+              weight: 1.2,
+            },
+            update: {
+              weight: { increment: 0.4 },
+            },
+          });
+          upsertedEdges.push(edge);
+        }
+      }
     });
 
     return {
       matchedLocations,
+      homeTransition,
       createdNodes,
       upsertedEdges,
+    };
+  }
+
+  /**
+   * Processa a resposta do usuário no WhatsApp (ou no app) após retornar para casa,
+   * acionando o motor Gemini com proteção contra Prompt Injection e detecção de criticalRisk,
+   * e enriquecendo a Rede Neural com o contexto da saída externa.
+   */
+  public async processWhatsappReply(
+    userId: string,
+    input: ProcessWhatsappReplyInput
+  ): Promise<AnalyzeSessionResult> {
+    const profile = await this.prisma.userProfile.findUnique({ where: { userId } });
+    const presence = normalizePresenceState(profile?.presenceState);
+    const contextLabel = sanitizePlainText(
+      input.externalContextLabel || presence.lastExternalLabel || 'Saída externa',
+      120
+    );
+    const cleanMessage = sanitizePlainText(input.messageText, 2500);
+    if (!cleanMessage) {
+      throw new AppError('Informe o texto da resposta para processar o check-in.', 400);
+    }
+
+    const transcript: SessionTranscriptMessage[] = [
+      {
+        remetente: 'FRIEND',
+        conteudoTexto: `Check-in pós-chegada em casa (${contextLabel}): chegou bem? Como foi a saída e quer desabafar sobre algo?`,
+      },
+      {
+        remetente: 'USER',
+        conteudoTexto: cleanMessage,
+      },
+    ];
+
+    const result = await this.analyzeSession(userId, { messages: transcript });
+
+    // Garante registro de um nó de check-in do canal WhatsApp caso a resposta tenha sido muito curta
+    if (result.createdNodes.length === 0) {
+      const savedLocations = normalizeSavedLocations(profile?.savedLocations ?? []);
+      const homeLoc = savedLocations.find((l) => l.category === 'RESIDENCIA');
+      const created = await this.prisma.neuralNode.create({
+        data: {
+          userId,
+          type: 'MOOD_CHECK',
+          label: sanitizePlainText(
+            `Conversa no ${input.sourceChannel === 'APP' ? 'App' : 'WhatsApp'} pós-chegada`,
+            160
+          ),
+          description: sanitizePlainText(cleanMessage, 500),
+          intensity: result.criticalRisk ? 10 : 6,
+          metadata: {
+            source: 'whatsapp_reply',
+            status: 'confirmed',
+            externalOriginLabel: contextLabel,
+            promptInjectionDetected: result.promptInjectionDetected,
+            ...(homeLoc
+              ? {
+                  location: {
+                    locationId: homeLoc.id,
+                    category: 'RESIDENCIA',
+                    name: homeLoc.name,
+                    approxCoords: formatApproxCoords(homeLoc.latitude, homeLoc.longitude),
+                    confirmedBy: 'manual',
+                  },
+                }
+              : {}),
+          } as Prisma.InputJsonValue,
+        },
+      });
+      result.createdNodes.push(created);
+    }
+
+    return result;
+  }
+
+  /**
+   * Consolida o Resumo Total da Rotina do usuário autenticado:
+   * locais base (Residência e Trabalho), saídas externas, check-ins pós-chegada no WhatsApp,
+   * hábitos/gatilhos/soluções e recomendações personalizadas.
+   */
+  public async getRoutineSummary(
+    userId: string,
+    days = 7
+  ): Promise<RoutineSummaryResult> {
+    const safeDays = Math.max(1, Math.min(90, Math.floor(days)));
+    const since = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
+
+    const [profile, nodes, edges] = await Promise.all([
+      this.prisma.userProfile.findUnique({ where: { userId } }),
+      this.prisma.neuralNode.findMany({
+        where: { userId, createdAt: { gte: since } },
+        orderBy: { createdAt: 'asc' },
+        take: 200,
+      }),
+      this.prisma.neuralEdge.findMany({
+        where: { userId, createdAt: { gte: since } },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+
+    const savedLocations = normalizeSavedLocations(profile?.savedLocations ?? []);
+    const residencia = savedLocations.find((l) => l.category === 'RESIDENCIA') ?? null;
+    const trabalho = savedLocations.find((l) => l.category === 'TRABALHO') ?? null;
+    const outros = savedLocations.filter(
+      (l) => l.category !== 'RESIDENCIA' && l.category !== 'TRABALHO'
+    );
+    const presenceState = normalizePresenceState(profile?.presenceState);
+
+    const externalOutings: RoutineSummaryResult['externalOutings'] = [];
+    const whatsappCheckins: RoutineSummaryResult['whatsappCheckins'] = [];
+    const habits: RoutineSummaryResult['highlights']['habits'] = [];
+    const triggers: RoutineSummaryResult['highlights']['triggers'] = [];
+    const solutions: RoutineSummaryResult['highlights']['solutions'] = [];
+
+    let crisesCount = 0;
+    let moodChecksCount = 0;
+
+    for (const node of nodes) {
+      const meta = (node.metadata ?? {}) as Record<string, unknown>;
+      const loc =
+        meta.location && typeof meta.location === 'object'
+          ? (meta.location as Record<string, unknown>)
+          : null;
+      const source = typeof meta.source === 'string' ? meta.source : '';
+
+      if (node.type === 'HABIT') {
+        habits.push({
+          id: node.id,
+          label: node.label,
+          intensity: node.intensity,
+          locationName: typeof loc?.name === 'string' ? loc.name : null,
+        });
+      } else if (node.type === 'TRIGGER') {
+        triggers.push({ id: node.id, label: node.label, intensity: node.intensity });
+      } else if (node.type === 'CRISIS') {
+        crisesCount += 1;
+      } else if (node.type === 'SOLUTION') {
+        solutions.push({ id: node.id, label: node.label, intensity: node.intensity });
+      } else if (node.type === 'MOOD_CHECK') {
+        moodChecksCount += 1;
+      }
+
+      if (source === 'whatsapp_post_arrival' || typeof meta.externalOriginLabel === 'string') {
+        externalOutings.push({
+          id: node.id,
+          label: node.label,
+          originLabel:
+            typeof meta.externalOriginLabel === 'string' ? meta.externalOriginLabel : null,
+          locationName: typeof loc?.name === 'string' ? loc.name : null,
+          approxCoords: typeof loc?.approxCoords === 'string' ? loc.approxCoords : null,
+          createdAt: node.createdAt.toISOString(),
+        });
+      }
+
+      if (source === 'whatsapp_post_arrival' || source === 'whatsapp_reply') {
+        whatsappCheckins.push({
+          id: node.id,
+          label: node.label,
+          description: node.description,
+          createdAt: node.createdAt.toISOString(),
+          source,
+        });
+      }
+    }
+
+    const predictiveMetrics = this.computePredictiveMetrics(nodes, edges);
+
+    const recommendations: string[] = [predictiveMetrics.headlineInsight];
+    if (!residencia) {
+      recommendations.push(
+        'Cadastre sua Residência em Preferências para ativar o check-in acolhedor automático no WhatsApp ao voltar para casa.'
+      );
+    }
+    if (!trabalho) {
+      recommendations.push(
+        'Cadastre seu Trabalho para correlacionar automaticamente dias de maior carga com sua Rede Neural.'
+      );
+    }
+    if (solutions.length > 0) {
+      recommendations.push(
+        `Sua estratégia com maior destaque recente é "${solutions[0].label}" — mantenha-a acessível após saídas cansativas.`
+      );
+    }
+
+    return {
+      periodDays: safeDays,
+      generatedAt: new Date().toISOString(),
+      baseLocations: { residencia, trabalho, outros },
+      presenceState,
+      externalOutings,
+      whatsappCheckins,
+      counts: {
+        habits: habits.length,
+        triggers: triggers.length,
+        crises: crisesCount,
+        solutions: solutions.length,
+        moodChecks: moodChecksCount,
+        externalOutings: externalOutings.length,
+        whatsappCheckins: whatsappCheckins.length,
+      },
+      highlights: {
+        habits: habits.slice(0, 8),
+        triggers: triggers.slice(0, 6),
+        solutions: solutions.slice(0, 6),
+      },
+      recommendations,
+      predictiveMetrics,
     };
   }
 

@@ -1,7 +1,11 @@
 import {
+  Briefcase,
+  Check,
   Crosshair,
+  Home,
   Loader2,
   MapPin,
+  MessageCircle,
   Plus,
   Search,
   ShieldCheck,
@@ -13,26 +17,48 @@ import {
   searchAddressCoordinates,
   type AddressSearchCandidate,
 } from '../../services/geolocation';
-import type { SavedLocation } from '../../types';
+import type { LocationCategory, SavedLocation } from '../../types';
 
 interface SavedLocationsEditorProps {
   locationPermissionEnabled: boolean;
   onTogglePermission: (enabled: boolean) => void;
   savedLocations: SavedLocation[];
   onChangeLocations: (next: SavedLocation[]) => void;
+  whatsappPhone?: string;
+  onChangeWhatsappPhone?: (phone: string) => void;
   suggestedActivity?: string;
 }
 
 const RADIUS_OPTIONS = [100, 150, 200, 300];
+
+const CATEGORY_OPTIONS: Array<{
+  value: LocationCategory;
+  label: string;
+  defaultName: string;
+  icon: typeof Home;
+}> = [
+  { value: 'RESIDENCIA', label: 'Residência', defaultName: 'Minha Residência', icon: Home },
+  { value: 'TRABALHO', label: 'Trabalho', defaultName: 'Meu Trabalho', icon: Briefcase },
+  { value: 'OUTRO', label: 'Outro Local', defaultName: '', icon: MapPin },
+];
+
+const CATEGORY_BADGES: Record<LocationCategory, string> = {
+  RESIDENCIA: 'Residência',
+  TRABALHO: 'Trabalho',
+  OUTRO: 'Local de Rotina',
+};
 
 export function SavedLocationsEditor({
   locationPermissionEnabled,
   onTogglePermission,
   savedLocations,
   onChangeLocations,
+  whatsappPhone = '',
+  onChangeWhatsappPhone,
   suggestedActivity,
 }: SavedLocationsEditorProps) {
-  const [name, setName] = useState('');
+  const [category, setCategory] = useState<LocationCategory>('RESIDENCIA');
+  const [name, setName] = useState('Minha Residência');
   const [activity, setActivity] = useState(suggestedActivity ?? '');
   const [addressQuery, setAddressQuery] = useState('');
   const [addressLabel, setAddressLabel] = useState('');
@@ -45,6 +71,33 @@ export function SavedLocationsEditor({
   const [searchResults, setSearchResults] = useState<AddressSearchCandidate[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusIsError, setStatusIsError] = useState(false);
+
+  const hasResidencia = savedLocations.some((l) => l.category === 'RESIDENCIA');
+  const hasTrabalho = savedLocations.some((l) => l.category === 'TRABALHO');
+
+  const handleSelectCategory = (nextCat: LocationCategory) => {
+    setCategory(nextCat);
+    const existing =
+      nextCat === 'RESIDENCIA' || nextCat === 'TRABALHO'
+        ? savedLocations.find((l) => l.category === nextCat)
+        : undefined;
+    if (existing) {
+      setName(existing.name);
+      setActivity(existing.activity ?? '');
+      setLatitude(String(existing.latitude));
+      setLongitude(String(existing.longitude));
+      setRadiusMeters(existing.radiusMeters);
+      setAddressLabel(existing.addressLabel ?? '');
+    } else {
+      const preset = CATEGORY_OPTIONS.find((c) => c.value === nextCat);
+      setName(preset?.defaultName ?? '');
+      setActivity(nextCat === 'OUTRO' ? suggestedActivity ?? '' : '');
+      setLatitude('');
+      setLongitude('');
+      setAddressLabel('');
+    }
+    setStatusMessage(null);
+  };
 
   const handleRequestGps = async () => {
     setIsLocating(true);
@@ -102,7 +155,7 @@ export function SavedLocationsEditor({
     const lng = Number(longitude.replace(',', '.'));
 
     if (!cleanName) {
-      setStatusMessage('Informe um nome para o local (ex: Academia Smart, Parque).');
+      setStatusMessage('Informe um nome para o local (ex: Minha Residência, Trabalho, Academia).');
       setStatusIsError(true);
       return;
     }
@@ -121,7 +174,13 @@ export function SavedLocationsEditor({
     }
 
     const newLoc: SavedLocation = {
-      id: `loc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id:
+        category === 'RESIDENCIA'
+          ? 'loc-residencia'
+          : category === 'TRABALHO'
+            ? 'loc-trabalho'
+            : `loc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      category,
       name: cleanName,
       ...(activity.trim() ? { activity: activity.trim().slice(0, 120) } : {}),
       latitude: Number(lat.toFixed(6)),
@@ -130,15 +189,26 @@ export function SavedLocationsEditor({
       ...(addressLabel.trim() ? { addressLabel: addressLabel.trim().slice(0, 140) } : {}),
     };
 
-    onChangeLocations([...savedLocations, newLoc]);
-    setName('');
-    setActivity('');
+    // Para RESIDENCIA e TRABALHO, substitui o registro anterior da mesma categoria (edição limpa)
+    const filtered =
+      category === 'RESIDENCIA' || category === 'TRABALHO'
+        ? savedLocations.filter((l) => l.category !== category)
+        : savedLocations;
+
+    onChangeLocations([...filtered, newLoc]);
     setAddressQuery('');
-    setAddressLabel('');
-    setLatitude('');
-    setLongitude('');
-    setStatusMessage('Local de referência adicionado.');
+    setStatusMessage(`${CATEGORY_BADGES[category]} salva com sucesso.`);
     setStatusIsError(false);
+
+    if (category === 'RESIDENCIA' && !hasTrabalho) {
+      handleSelectCategory('TRABALHO');
+    } else if (category === 'OUTRO') {
+      setName('');
+      setActivity('');
+      setAddressLabel('');
+      setLatitude('');
+      setLongitude('');
+    }
   };
 
   const handleRemoveLocation = (id: string) => {
@@ -151,12 +221,12 @@ export function SavedLocationsEditor({
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-calm-300">
             <MapPin className="h-3.5 w-3.5" />
-            Confirmação Automática por Local (Opcional)
+            Locais Base (Residência &amp; Trabalho) + Check-in WhatsApp
           </div>
           <p className="text-xs leading-relaxed text-slate-300">
-            Se permitir, o Respira confirma automaticamente quando você chegar a locais de
-            bem-estar (como sua academia ou parque) e atualiza sua Rede Neural sem precisar
-            marcar manualmente.
+            Cadastre sua <strong>Residência</strong>, <strong>Trabalho</strong> e outros locais
+            (como academia). Ao voltar para casa após uma saída externa, o Respira envia um
+            check-in acolhedor no WhatsApp perguntando se chegou bem.
           </p>
         </div>
 
@@ -180,33 +250,103 @@ export function SavedLocationsEditor({
         </button>
       </div>
 
+      {/* Status rápido de Residência e Trabalho */}
+      <div className="flex flex-wrap gap-2">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+            hasResidencia
+              ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-300'
+              : 'border-navy-600 bg-navy-900 text-slate-400'
+          }`}
+        >
+          {hasResidencia ? <Check className="h-3 w-3" /> : <Home className="h-3 w-3" />}
+          Residência {hasResidencia ? 'configurada' : 'pendente'}
+        </span>
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+            hasTrabalho
+              ? 'border-cyan-500/50 bg-cyan-950/50 text-cyan-300'
+              : 'border-navy-600 bg-navy-900 text-slate-400'
+          }`}
+        >
+          {hasTrabalho ? <Check className="h-3 w-3" /> : <Briefcase className="h-3 w-3" />}
+          Trabalho {hasTrabalho ? 'configurado' : 'pendente'}
+        </span>
+      </div>
+
       <div className="flex items-center gap-1.5 rounded-xl bg-navy-900/90 px-3 py-2 text-[11px] text-slate-300">
         <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span>
-          Privacidade: sua localização é usada apenas para checar proximidade dos seus locais
-          salvos. Se negar a permissão, tudo continua funcionando manualmente.
+          Privacidade: coordenadas ficam isoladas na sua conta e só são usadas para detectar
+          chegada em casa ou locais salvos. Se negar o GPS, tudo continua funcionando manualmente.
         </span>
       </div>
 
       {locationPermissionEnabled && (
         <div className="space-y-2.5 pt-1">
+          {/* Seletor de categoria: Residência | Trabalho | Outro Local */}
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Tipo de local">
+            {CATEGORY_OPTIONS.map(({ value, label, icon: Icon }) => {
+              const active = category === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => handleSelectCategory(value)}
+                  aria-pressed={active}
+                  className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition ${
+                    active
+                      ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
+                      : 'border-navy-600 bg-navy-900 text-slate-300 hover:border-calm-400/60'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Nome do local (ex: Academia)"
+              placeholder={
+                category === 'RESIDENCIA'
+                  ? 'Rótulo (ex: Minha Residência)'
+                  : category === 'TRABALHO'
+                    ? 'Rótulo (ex: Escritório / Trabalho)'
+                    : 'Nome do local (ex: Academia)'
+              }
               maxLength={100}
               className="rounded-xl border border-navy-600 bg-navy-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-400 focus:border-calm-400 focus:outline-none"
             />
-            <input
-              type="text"
-              value={activity}
-              onChange={(e) => setActivity(e.target.value)}
-              placeholder="Atividade vinculada (ex: Treino)"
-              maxLength={120}
-              className="rounded-xl border border-navy-600 bg-navy-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-400 focus:border-calm-400 focus:outline-none"
-            />
+            {category === 'OUTRO' ? (
+              <input
+                type="text"
+                value={activity}
+                onChange={(e) => setActivity(e.target.value)}
+                placeholder="Atividade vinculada (ex: Treino)"
+                maxLength={120}
+                className="rounded-xl border border-navy-600 bg-navy-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-400 focus:border-calm-400 focus:outline-none"
+              />
+            ) : (
+              onChangeWhatsappPhone && (
+                <div className="flex items-center gap-1.5 rounded-xl border border-navy-600 bg-navy-900 px-3 py-2">
+                  <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <input
+                    type="tel"
+                    value={whatsappPhone}
+                    onChange={(e) => onChangeWhatsappPhone(e.target.value)}
+                    placeholder="WhatsApp p/ check-in (opcional)"
+                    maxLength={32}
+                    aria-label="Telefone WhatsApp para check-in pós-chegada"
+                    className="w-full bg-transparent text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+              )
+            )}
           </div>
 
           {/* Buscar endereço ou pegar localização atual */}
@@ -224,7 +364,7 @@ export function SavedLocationsEditor({
                 onClick={() => void handleSearchAddress()}
                 disabled={isSearching || addressQuery.trim().length < 3}
                 aria-label="Buscar endereço"
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-navy-500 bg-navy-700 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:bg-navy-600 disabled:opacity-50"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-navy-500 bg-navy-700 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:bg-navy-600 disabled:opacity-50"
               >
                 {isSearching ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -238,7 +378,7 @@ export function SavedLocationsEditor({
               type="button"
               onClick={() => void handleRequestGps()}
               disabled={isLocating}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-calm-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-calm-500 disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-calm-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-calm-500 disabled:opacity-50"
             >
               {isLocating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -302,10 +442,10 @@ export function SavedLocationsEditor({
           <button
             type="button"
             onClick={handleAddLocation}
-            className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-calm-500/60 bg-calm-600/20 px-3 py-2 text-xs font-semibold text-calm-200 transition hover:bg-calm-600/35"
+            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-calm-500/60 bg-calm-600/20 px-3 py-2 text-xs font-semibold text-calm-200 transition hover:bg-calm-600/35"
           >
             <Plus className="h-3.5 w-3.5" />
-            Salvar local de referência
+            Salvar {CATEGORY_BADGES[category]}
           </button>
 
           {statusMessage && (
@@ -322,28 +462,38 @@ export function SavedLocationsEditor({
 
           {savedLocations.length > 0 && (
             <ul className="space-y-1.5 pt-1">
-              {savedLocations.map((loc) => (
-                <li
-                  key={loc.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-navy-600 bg-navy-900 px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-slate-100">{loc.name}</p>
-                    <p className="truncate text-[11px] text-slate-400">
-                      {loc.activity ? `${loc.activity} • ` : ''}Raio {loc.radiusMeters}m •{' '}
-                      {loc.latitude.toFixed(2)}°, {loc.longitude.toFixed(2)}°
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveLocation(loc.id)}
-                    aria-label={`Remover local ${loc.name}`}
-                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-950/60 hover:text-rose-300"
+              {savedLocations.map((loc) => {
+                const locCat: LocationCategory = loc.category ?? 'OUTRO';
+                return (
+                  <li
+                    key={loc.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-navy-600 bg-navy-900 px-3 py-2"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </li>
-              ))}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-md bg-navy-700 px-1.5 py-0.5 text-[10px] font-bold uppercase text-cyan-300">
+                          {CATEGORY_BADGES[locCat]}
+                        </span>
+                        <p className="truncate text-xs font-semibold text-slate-100">
+                          {loc.name}
+                        </p>
+                      </div>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                        {loc.activity ? `${loc.activity} • ` : ''}Raio {loc.radiusMeters}m •{' '}
+                        {loc.latitude.toFixed(2)}°, {loc.longitude.toFixed(2)}°
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveLocation(loc.id)}
+                      aria-label={`Remover local ${loc.name}`}
+                      className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-950/60 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

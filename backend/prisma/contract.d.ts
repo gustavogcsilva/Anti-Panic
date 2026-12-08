@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'45265fdbfadff9a868f96874c9dd7667e3c4af9c43da2bc24afdceaf96dc1002'>;
+  StorageHashBase<'6693eb54f0f6dbe62867faacf52421bbc3b61e1a93703623c472f24670f50646'>;
 export type ExecutionHash =
   ExecutionHashBase<'14354c239995e50cb14ce6b2055a22e529635966a1f7483b77edeed67f1896b3'>;
 export type ProfileHash =
@@ -456,9 +456,11 @@ export namespace Models {
     id: FieldOutputTypes['public']['UserProfile']['id'];
     locationPermissionEnabled: FieldOutputTypes['public']['UserProfile']['locationPermissionEnabled'];
     onboardingCompleted: FieldOutputTypes['public']['UserProfile']['onboardingCompleted'];
+    presenceState: FieldOutputTypes['public']['UserProfile']['presenceState'];
     savedLocations: FieldOutputTypes['public']['UserProfile']['savedLocations'];
     scheduledActivities: FieldOutputTypes['public']['UserProfile']['scheduledActivities'];
     userId: FieldOutputTypes['public']['UserProfile']['userId'];
+    whatsappPhone: FieldOutputTypes['public']['UserProfile']['whatsappPhone'];
     user: public_User;
     readonly [RelationKeys]?: 'user';
   };
@@ -1190,6 +1192,16 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly presence_state: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/jsonb@1', {}>;
+                  };
+                  readonly many: false;
+                };
                 readonly saved_locations: {
                   readonly dataType: 'pg/jsonb';
                   readonly codecId: 'pg/jsonb@1';
@@ -1214,6 +1226,13 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly whatsapp_phone: {
+                  readonly dataType: 'pg/varchar';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly length: 32 };
                   readonly many: false;
                 };
               };
@@ -2152,6 +2171,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
+              readonly presenceState: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly savedLocations: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
@@ -2163,6 +2186,14 @@ type ContractBase = Omit<
               readonly userId: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly whatsappPhone: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly typeParams: { readonly length: 32 };
+                };
               };
             };
             readonly relations: {
@@ -2190,9 +2221,11 @@ type ContractBase = Omit<
                   readonly column: 'location_permission_enabled';
                 };
                 readonly onboardingCompleted: { readonly column: 'onboarding_completed' };
+                readonly presenceState: { readonly column: 'presence_state' };
                 readonly savedLocations: { readonly column: 'saved_locations' };
                 readonly scheduledActivities: { readonly column: 'scheduled_activities' };
                 readonly userId: { readonly column: 'user_id' };
+                readonly whatsappPhone: { readonly column: 'whatsapp_phone' };
               };
             };
           };

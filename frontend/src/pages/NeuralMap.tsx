@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
 import type { FilterNodeType } from '../components/neural/neuralGraphUtils';
+import { RoutineSummaryPanel } from '../components/routine/RoutineSummaryPanel';
 
 type NeuralTab = 'neural3d' | 'timeline' | 'habits' | 'insights';
 
@@ -133,11 +134,15 @@ export function NeuralMap() {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3 px-3 py-3 sm:px-6 sm:py-4">
-        <NeuralNetwork3D
-          initialViewMode={viewMode}
-          initialFilterType={filterType}
-        />
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-4 px-3 py-3 sm:px-6 sm:py-4">
+        {activeTab === 'habits' ? (
+          <RoutineSummaryPanel />
+        ) : (
+          <NeuralNetwork3D
+            initialViewMode={viewMode}
+            initialFilterType={filterType}
+          />
+        )}
       </main>
     </div>
   );

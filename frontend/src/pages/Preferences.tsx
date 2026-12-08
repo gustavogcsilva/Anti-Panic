@@ -75,6 +75,9 @@ export function Preferences() {
   const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(
     user?.profile?.savedLocations ?? []
   );
+  const [whatsappPhone, setWhatsappPhone] = useState<string>(
+    user?.profile?.whatsappPhone ?? ''
+  );
   const [isSavingLocations, setIsSavingLocations] = useState(false);
   const [locationsNotice, setLocationsNotice] = useState<string | null>(null);
 
@@ -778,6 +781,8 @@ export function Preferences() {
               onTogglePermission={setLocationPermissionEnabled}
               savedLocations={savedLocations}
               onChangeLocations={setSavedLocations}
+              whatsappPhone={whatsappPhone}
+              onChangeWhatsappPhone={setWhatsappPhone}
             />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               {locationsNotice ? (
@@ -795,6 +800,7 @@ export function Preferences() {
                     const res = await api.updateOnboardingLocations({
                       locationPermissionEnabled,
                       savedLocations,
+                      whatsappPhone: whatsappPhone.trim() || null,
                     });
                     updateLocalProfile(res.profile);
                     setLocationsNotice('Locais e permissão de localização salvos!');
