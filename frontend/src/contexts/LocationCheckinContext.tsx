@@ -19,13 +19,21 @@ import {
 } from '../services/geolocation';
 import type { InAppLocationPrompt, SavedLocation } from '../types';
 
+interface LocationSyncResult {
+  ok: boolean;
+  message: string;
+  prompt: InAppLocationPrompt | null;
+}
+
 interface LocationCheckinContextValue {
   bannerPrompt: InAppLocationPrompt | null;
   modalPrompt: InAppLocationPrompt | null;
+  isSyncingLocation: boolean;
   openModalForPrompt: (prompt?: InAppLocationPrompt | null) => void;
   dismissBanner: () => void;
   closeModal: () => void;
   clearPromptAfterSubmit: () => void;
+  syncNow: () => Promise<LocationSyncResult>;
   processCoordinates: (
     coords: DeviceCoordinates,
     options?: {
@@ -41,8 +49,8 @@ interface LocationCheckinContextValue {
 const LocationCheckinContext = createContext<LocationCheckinContextValue | null>(null);
 
 const EARTH_RADIUS_M = 6_371_000;
-const MIN_MOVEMENT_METERS = 35;
-const PING_THROTTLE_MS = 45_000;
+const MIN_MOVEMENT_METERS = 20;
+const PING_THROTTLE_MS = 10_000;
 const ROUTINE_SYNC_THROTTLE_MS = 5 * 60 * 1000;
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -80,6 +88,7 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated, user } = useAuth();
   const [bannerPrompt, setBannerPrompt] = useState<InAppLocationPrompt | null>(null);
   const [modalPrompt, setModalPrompt] = useState<InAppLocationPrompt | null>(null);
+  const [isSyncingLocation, setIsSyncingLocation] = useState(false);
 
   const lastPingCoordsRef = useRef<DeviceCoordinates | null>(null);
   const lastPingAtRef = useRef<number>(0);
@@ -190,10 +199,15 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
           });
 
           if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-            setModalPrompt((current) => current ?? prompt);
+            setModalPrompt(prompt);
           }
 
+          window.dispatchEvent(new Event('respira:neural-updated'));
           return prompt;
+        }
+
+        if (result.createdNodes && result.createdNodes.length > 0) {
+          window.dispatchEvent(new Event('respira:neural-updated'));
         }
 
         return null;
@@ -205,6 +219,64 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
     },
     [isAuthenticated, user?.profile]
   );
+
+  const syncNow = useCallback(async (): Promise<LocationSyncResult> => {
+    if (!isAuthenticated) {
+      return { ok: false, message: 'Faça login para sincronizar.', prompt: null };
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return {
+        ok: false,
+        message: 'Sem internet no momento. A sincronização ocorrerá ao reconectar.',
+        prompt: null,
+      };
+    }
+
+    setIsSyncingLocation(true);
+    try {
+      let prompt: InAppLocationPrompt | null = null;
+      let locationNote = '';
+
+      if (isGeolocationSupported()) {
+        const pos = await requestCurrentPosition(8000);
+        if (pos.ok) {
+          prompt = await processCoordinates(pos.coords, {
+            force: true,
+            cooldownMinutes: 1,
+          });
+          locationNote = prompt
+            ? `Local detectado (${prompt.locationName})!`
+            : 'Localização atual verificada.';
+        } else {
+          locationNote = pos.message;
+        }
+      }
+
+      await api.syncNeuralProgress({
+        referenceTime: new Date().toISOString(),
+        checkMissed: true,
+      });
+
+      window.dispatchEvent(new Event('respira:neural-updated'));
+      window.dispatchEvent(new Event('respira:routines-updated'));
+
+      return {
+        ok: true,
+        message: locationNote
+          ? `Sincronização concluída! ${locationNote}`
+          : 'Rede Neural 3D e linha do tempo sincronizadas com sucesso!',
+        prompt,
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Não foi possível sincronizar agora. Tente novamente em instantes.',
+        prompt: null,
+      };
+    } finally {
+      setIsSyncingLocation(false);
+    }
+  }, [isAuthenticated, processCoordinates]);
 
   // Expõe helper limpo para simulação em testes ou DevTools console
   useEffect(() => {
@@ -327,16 +399,22 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
       value={{
         bannerPrompt,
         modalPrompt,
+        isSyncingLocation,
         openModalForPrompt,
         dismissBanner,
         closeModal,
         clearPromptAfterSubmit,
+        syncNow,
         processCoordinates,
       }}
     >
       {children}
     </LocationCheckinContext.Provider>
   );
+}
+
+export function useOptionalLocationCheckin(): LocationCheckinContextValue | null {
+  return useContext(LocationCheckinContext);
 }
 
 export function useLocationCheckin(): LocationCheckinContextValue {

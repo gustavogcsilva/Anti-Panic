@@ -1,11 +1,17 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   formatNodeDateTime,
   toMinimalDisplayDescription,
 } from '../components/neural/neuralGraphUtils';
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
+import { TimelineReviewPanel } from '../components/neural/TimelineReviewPanel';
+import { api } from '../services/api';
+import {
+  clearReverseGeocodeCache,
+  reverseGeocodeNearbyPlace,
+} from '../services/geolocation';
 import type { NeuralGraphResponse } from '../types';
 import {
   buildNativeMapUrl,
@@ -120,5 +126,86 @@ describe('Rede Neural 3D: Data/Hora, Descrição Minimalista e Botão de Mapa Na
     expect(
       screen.getAllByText(/Caminhada leve concluída com respiração calma\./i).length
     ).toBeGreaterThan(0);
+    expect(screen.getByTestId('sync-now-button')).toBeTruthy();
+  });
+});
+
+describe('Performance (Cache Espacial Nominatim) e Confirmação da Linha do Tempo', () => {
+  it('reutiliza cache espacial do Nominatim para coordenadas dentro de ~65m sem repetir HTTP', async () => {
+    clearReverseGeocodeCache();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        name: 'Café Central',
+        type: 'cafe',
+        category: 'amenity',
+        address: { road: 'Rua das Flores', suburb: 'Centro', city: 'Recife' },
+      }),
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      const first = await reverseGeocodeNearbyPlace(-8.0500, -34.9000);
+      // ~22 metros de distância -> deve retornar direto do cache sem novo fetch
+      const second = await reverseGeocodeNearbyPlace(-8.0502, -34.9000);
+
+      expect(first?.placeName).toBe('Café Central');
+      expect(second?.placeName).toBe('Café Central');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('ordena nós cronologicamente e chama POST /api/neural/timeline/confirm ao confirmar linha do tempo', async () => {
+    const confirmSpy = vi.spyOn(api, 'confirmTimeline').mockResolvedValue({
+      confirmedCount: 2,
+      confirmedAt: '2026-12-09T14:30:00.000Z',
+      confirmedNodeIds: ['n-older', 'n-newer'],
+    });
+    const onMutated = vi.fn();
+
+    render(
+      <TimelineReviewPanel
+        defaultExpanded
+        nodes={[
+          {
+            id: 'n-newer',
+            type: 'MOOD_CHECK',
+            label: 'Chegada no Trabalho',
+            description: 'Cheguei tranquilo.',
+            intensity: 5,
+            createdAt: '2026-12-09T12:00:00.000Z',
+            metadata: { status: 'pending' },
+          },
+          {
+            id: 'n-older',
+            type: 'HABIT',
+            label: 'Saída de Casa',
+            description: 'Saí no horário.',
+            intensity: 6,
+            createdAt: '2026-12-09T10:00:00.000Z',
+            metadata: { status: 'confirmed' },
+          },
+        ]}
+        selectedNodeId={null}
+        onSelectNode={vi.fn()}
+        onTimelineMutated={onMutated}
+      />
+    );
+
+    const items = screen.getAllByRole('listitem');
+    expect(items[0].textContent).toContain('Saída de Casa');
+    expect(items[1].textContent).toContain('Chegada no Trabalho');
+
+    fireEvent.click(screen.getByTestId('confirm-timeline-button'));
+
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledWith({ nodeIds: ['n-older', 'n-newer'] });
+      expect(onMutated).toHaveBeenCalled();
+    });
+
+    confirmSpy.mockRestore();
   });
 });

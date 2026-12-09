@@ -23,6 +23,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -32,6 +33,7 @@ import {
 import { Link } from 'react-router-dom';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { useOptionalLocationCheckin } from '../../contexts/LocationCheckinContext';
 import { api } from '../../services/api';
 import type {
   NeuralEdge,
@@ -64,6 +66,7 @@ import {
   buildNativeMapUrl,
   NATIVE_MAPS_LIMITATION_NOTICE,
 } from '../../utils/nativeMaps';
+import { TimelineReviewPanel } from './TimelineReviewPanel';
 
 export interface NeuralNetwork3DProps {
   /** Dados opcionais pré-carregados (útil para previews ou testes) */
@@ -111,7 +114,7 @@ interface NodeDetailsContentProps {
   onClose: () => void;
 }
 
-function NodeDetailsContent({
+const NodeDetailsContent = memo(function NodeDetailsContent({
   node,
   allNodes,
   allEdges,
@@ -409,12 +412,12 @@ function NodeDetailsContent({
       </div>
     </div>
   );
-}
+});
 
 /**
  * Gizmo vetorial 3D (X, Y, Z) no canto superior esquerdo, fiel ao layout de referência.
  */
-function AxisGizmoXYZ() {
+const AxisGizmoXYZ = memo(function AxisGizmoXYZ() {
   return (
     <div
       aria-hidden="true"
@@ -443,7 +446,7 @@ function AxisGizmoXYZ() {
       </svg>
     </div>
   );
-}
+});
 
 export function NeuralNetwork3D({
   initialData = null,
@@ -467,8 +470,11 @@ export function NeuralNetwork3D({
   const [timelineScrubIndex, setTimelineScrubIndex] = useState<number | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [hoverTooltip, setHoverTooltip] = useState<HoverTooltipState | null>(null);
+  const locationCheckin = useOptionalLocationCheckin();
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [isSyncingRoutine, setIsSyncingRoutine] = useState<boolean>(false);
+  const [isSyncingNow, setIsSyncingNow] = useState<boolean>(false);
+  const [syncNowFeedback, setSyncNowFeedback] = useState<string | null>(null);
   const [isConfirmingNode, setIsConfirmingNode] = useState<boolean>(false);
   const [liveFocusNodeId, setLiveFocusNodeId] = useState<string | undefined>(focusNodeId);
 
@@ -556,6 +562,30 @@ export function NeuralNetwork3D({
       setIsSyncingRoutine(false);
     }
   }, [loadGraph]);
+
+  const handleManualSyncNow = useCallback(async () => {
+    if (isSyncingNow) return;
+    setIsSyncingNow(true);
+    setSyncNowFeedback(null);
+    try {
+      if (locationCheckin) {
+        const res = await locationCheckin.syncNow();
+        setSyncNowFeedback(res.message);
+      } else {
+        await api.syncNeuralProgress({
+          referenceTime: new Date().toISOString(),
+          checkMissed: true,
+        });
+        setSyncNowFeedback('Rede Neural 3D e linha do tempo sincronizadas!');
+      }
+      await loadGraph();
+      window.setTimeout(() => setSyncNowFeedback(null), 4500);
+    } catch {
+      setSyncNowFeedback('Não foi possível sincronizar agora. Tente novamente.');
+    } finally {
+      setIsSyncingNow(false);
+    }
+  }, [isSyncingNow, locationCheckin, loadGraph]);
 
   const handleConfirmPendingNode = useCallback(
     async (node: NeuralNode) => {
@@ -991,6 +1021,26 @@ export function NeuralNetwork3D({
     }
 
     // -----------------------------------------------------------------------
+    // 2.5 CONEXÕES CRONOLÓGICAS SEQUENCIAIS (Espinha dorsal da Linha do Tempo 3D)
+    // -----------------------------------------------------------------------
+    if (positionedNodes.length >= 2) {
+      const chronoVectors = positionedNodes.map(
+        (p) => new THREE.Vector3(p.x, p.y, p.z)
+      );
+      const chronoCurve = new THREE.CatmullRomCurve3(chronoVectors);
+      const chronoPoints = chronoCurve.getPoints(Math.min(180, positionedNodes.length * 16));
+      const chronoGeo = new THREE.BufferGeometry().setFromPoints(chronoPoints);
+      const chronoMat = new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.48,
+      });
+      const chronoLine = new THREE.Line(chronoGeo, chronoMat);
+      scene.add(chronoLine);
+      disposables.push(chronoGeo, chronoMat);
+    }
+
+    // -----------------------------------------------------------------------
     // 3. SINAPSES PRINCIPAIS ROTULADAS (Tubos luminosos proporcionais ao weight)
     // -----------------------------------------------------------------------
     const edgeMidpoints: Array<{ edgeId: string; position: THREE.Vector3 }> = [];
@@ -1302,6 +1352,26 @@ export function NeuralNetwork3D({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              onClick={() => void handleManualSyncNow()}
+              disabled={isSyncingNow || Boolean(locationCheckin?.isSyncingLocation)}
+              data-testid="sync-now-button"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-sm shadow-cyan-500/20 transition hover:from-cyan-400 hover:to-emerald-400 disabled:opacity-60"
+              title="Ler localização atual, sincronizar eventos pendentes com o Neon e atualizar a Rede Neural 3D"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${
+                  isSyncingNow || locationCheckin?.isSyncingLocation ? 'animate-spin' : ''
+                }`}
+              />
+              <span>
+                {isSyncingNow || locationCheckin?.isSyncingLocation
+                  ? 'Sincronizando...'
+                  : 'Sincronizar agora'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleSyncRoutineNow()}
               disabled={isSyncingRoutine}
               className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border border-[#1E3A6E] bg-[#0B1936] px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-[#132952] disabled:opacity-60"
@@ -1339,6 +1409,17 @@ export function NeuralNetwork3D({
             </button>
           </div>
         </div>
+
+        {syncNowFeedback && (
+          <div
+            role="status"
+            data-testid="sync-now-feedback"
+            className="mx-3 mt-2.5 flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-950/50 px-3 py-2 text-xs font-semibold text-cyan-100 sm:mx-5"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{toSafeDisplayText(syncNowFeedback)}</span>
+          </div>
+        )}
 
         {!webglSupported && (
           <div
@@ -1771,6 +1852,14 @@ export function NeuralNetwork3D({
           </div>
         </div>
       </div>
+
+      {/* Painel de Revisão, Edição, Remoção e Confirmação da Linha do Tempo */}
+      <TimelineReviewPanel
+        nodes={visibleNodes}
+        selectedNodeId={selectedNodeId}
+        onSelectNode={handleSelectNode}
+        onTimelineMutated={loadGraph}
+      />
 
       {/* Bottom Sheet / Drawer Responsivo (Mobile / Tablet < lg) */}
       {selectedNode && (

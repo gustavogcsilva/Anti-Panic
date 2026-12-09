@@ -220,6 +220,7 @@ export function recordPromptCooldown(
 export type InAppPromptTriggerType =
   | 'RETURN_HOME_FROM_WORK'
   | 'RETURN_HOME_FROM_OUTING'
+  | 'LEFT_SAVED_LOCATION'
   | 'POI_VISIT'
   | 'SAVED_LOCATION';
 
@@ -230,6 +231,25 @@ export function buildContextualLocationQuestion(params: {
 }): { title: string; question: string } {
   const cleanName = sanitizePlainText(params.locationName, 100) || 'esse local';
   const cat = (params.locationCategory ?? '').toUpperCase();
+
+  if (params.triggerType === 'LEFT_SAVED_LOCATION') {
+    if (cat === 'RESIDENCIA') {
+      return {
+        title: `Saída de ${cleanName}`,
+        question: `Vi que você saiu de ${cleanName}. Como você está se sentindo neste início de deslocamento?`,
+      };
+    }
+    if (cat === 'TRABALHO') {
+      return {
+        title: `Saída de ${cleanName}`,
+        question: `Vi que você saiu de ${cleanName}. Como foi o seu período lá e como está sua mente agora?`,
+      };
+    }
+    return {
+      title: `Saída de ${cleanName}`,
+      question: `Vi que você saiu de ${cleanName}. Quer registrar como foi esse momento?`,
+    };
+  }
 
   if (params.triggerType === 'RETURN_HOME_FROM_WORK') {
     return {
@@ -258,6 +278,12 @@ export function buildContextualLocationQuestion(params: {
   }
 
   if (params.triggerType === 'SAVED_LOCATION') {
+    if (cat === 'TRABALHO') {
+      return {
+        title: `Chegada em ${cleanName}`,
+        question: `Vi que você chegou em ${cleanName}. Como você está se sentindo ao iniciar esse momento?`,
+      };
+    }
     if (cat === 'ACADEMIA') {
       return {
         title: `Check-in em ${cleanName}`,

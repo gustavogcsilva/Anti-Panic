@@ -1910,8 +1910,12 @@ export class NeuralService {
         lastExternalCoords: formatApproxCoords(input.latitude, input.longitude),
       };
 
-      // Se chegou em um local salvo de rotina (Academia, Faculdade, Outro) ou estabelecimento/POI próximo
-      if (activeNonHomeHit && activeNonHomeHit.location.category !== 'TRABALHO') {
+      // 1. Chegou em um local salvo de rotina (Trabalho, Academia, Faculdade, Outro)
+      if (
+        activeNonHomeHit &&
+        (activeNonHomeHit.location.category !== 'TRABALHO' ||
+          prevPresence.lastZone !== 'TRABALHO')
+      ) {
         const built = tryBuildPrompt({
           triggerType: 'SAVED_LOCATION',
           locationName: activeNonHomeHit.location.name,
@@ -1920,11 +1924,36 @@ export class NeuralService {
         });
         inAppPrompt = built.prompt;
       } else if (!activeNonHomeHit && detectedPlaceName) {
+        // 2. Parou/chegou em um ponto identificado via Nominatim/OpenStreetMap
         const built = tryBuildPrompt({
           triggerType: 'POI_VISIT',
           locationName: detectedPlaceName,
           locationCategory: detectedPlaceCategory,
           addressLabel: detectedAddressLabel,
+        });
+        inAppPrompt = built.prompt;
+      } else if (
+        !activeNonHomeHit &&
+        (prevPresence.lastZone === 'RESIDENCIA' ||
+          prevPresence.lastZone === 'TRABALHO' ||
+          prevPresence.lastZone === 'FACULDADE' ||
+          prevPresence.lastZone === 'ACADEMIA') &&
+        currentZone !== prevPresence.lastZone
+      ) {
+        // 3. Saiu de um local cadastrado (ex.: saiu de casa ou do trabalho)
+        const departedLoc = savedLocations.find((l) => l.category === prevPresence.lastZone);
+        const departedName =
+          departedLoc?.name ||
+          (prevPresence.lastZone === 'RESIDENCIA'
+            ? 'Residência'
+            : prevPresence.lastZone === 'TRABALHO'
+              ? 'Trabalho'
+              : prevPresence.lastZone);
+        const built = tryBuildPrompt({
+          triggerType: 'LEFT_SAVED_LOCATION',
+          locationName: departedName,
+          locationCategory: prevPresence.lastZone,
+          addressLabel: departedLoc?.addressLabel ?? null,
         });
         inAppPrompt = built.prompt;
       }
@@ -2030,11 +2059,15 @@ export class NeuralService {
               source: 'geofence_ping',
               status: 'confirmed',
               dateKey,
+              previousEventId: lastAnchorNodeId,
+              timestamp: referenceDate.toISOString(),
               location: {
                 locationId: hit.location.id,
                 category: hit.location.category,
                 name: hit.location.name,
                 addressLabel: hit.location.addressLabel ?? null,
+                latitude: hit.location.latitude,
+                longitude: hit.location.longitude,
                 approxCoords: formatApproxCoords(
                   hit.location.latitude,
                   hit.location.longitude
@@ -2098,12 +2131,16 @@ export class NeuralService {
               source: 'in_app_post_arrival',
               status: 'confirmed',
               dateKey,
+              previousEventId: lastAnchorNodeId,
+              timestamp: referenceDate.toISOString(),
               externalOriginLabel: homeTransition.externalOriginLabel,
               location: {
                 locationId: homeLoc.id,
                 category: 'RESIDENCIA',
                 name: homeLoc.name,
                 addressLabel: homeLoc.addressLabel ?? null,
+                latitude: homeLoc.latitude,
+                longitude: homeLoc.longitude,
                 approxCoords: formatApproxCoords(homeLoc.latitude, homeLoc.longitude),
                 confirmedBy: 'geofence',
                 distanceMeters: homeHit?.distanceMeters,
@@ -2230,6 +2267,8 @@ export class NeuralService {
             source: 'in_app_location_checkin',
             status: 'confirmed',
             triggerType: input.triggerType ?? 'MANUAL',
+            previousEventId: previousLatest?.id ?? null,
+            timestamp: input.timestamp || new Date().toISOString(),
             externalOriginLabel: cleanLocationName,
             dominantEmotion: analysis.criticalRisk ? 'alerta' : 'reflexivo',
             tags,
@@ -2238,6 +2277,8 @@ export class NeuralService {
               category: cleanCategory,
               name: cleanLocationName,
               addressLabel: cleanAddress,
+              ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
+              ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
               ...(approxCoords ? { approxCoords } : {}),
               confirmedBy: input.triggerType && input.triggerType !== 'MANUAL' ? 'geofence' : 'manual',
             },
@@ -2260,6 +2301,8 @@ export class NeuralService {
             source: 'in_app_location_checkin',
             status: 'confirmed',
             triggerType: input.triggerType ?? 'MANUAL',
+            previousEventId: previousLatest?.id ?? null,
+            timestamp: input.timestamp || new Date().toISOString(),
             externalOriginLabel: cleanLocationName,
             tags,
             attentionLevel,
@@ -2267,6 +2310,8 @@ export class NeuralService {
               category: cleanCategory,
               name: cleanLocationName,
               addressLabel: cleanAddress,
+              ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
+              ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
               ...(approxCoords ? { approxCoords } : {}),
               confirmedBy: input.triggerType && input.triggerType !== 'MANUAL' ? 'geofence' : 'manual',
             },
@@ -2319,7 +2364,7 @@ export class NeuralService {
           ? 'alerta'
           : 'equilibrado';
 
-    return {
+      return {
       ...analysis,
       upsertedEdges,
       focusedNodeId: focusedNode.id,
@@ -2328,6 +2373,165 @@ export class NeuralService {
       predominantEmotion,
       tags,
       attentionLevel,
+    };
+  }
+
+  /**
+   * Edita um nó/ponto da linha do tempo (com isolamento estrito por userId e sanitização).
+   */
+  public async updateTimelineNode(
+    userId: string,
+    nodeId: string,
+    input: {
+      label?: string;
+      description?: string;
+      locationName?: string;
+    }
+  ): Promise<NeuralNode> {
+    const existing = await this.prisma.neuralNode.findFirst({
+      where: { id: nodeId, userId },
+    });
+
+    if (!existing) {
+      throw new AppError('Ponto da linha do tempo não encontrado.', 404);
+    }
+
+    const nextLabel =
+      input.label !== undefined ? sanitizePlainText(input.label, 160) : existing.label;
+    if (!nextLabel || nextLabel.length < 2) {
+      throw new AppError('O título do ponto deve ter pelo menos 2 caracteres.', 400);
+    }
+
+    const nextDescription =
+      input.description !== undefined
+        ? sanitizePlainText(input.description, 500)
+        : existing.description;
+
+    const existingMeta =
+      existing.metadata && typeof existing.metadata === 'object'
+        ? ({ ...(existing.metadata as Record<string, unknown>) })
+        : {};
+
+    if (input.locationName !== undefined) {
+      const cleanLocName = sanitizePlainText(input.locationName, 120);
+      const prevLoc =
+        existingMeta.location && typeof existingMeta.location === 'object'
+          ? (existingMeta.location as Record<string, unknown>)
+          : {};
+      if (cleanLocName) {
+        existingMeta.location = {
+          ...prevLoc,
+          name: cleanLocName,
+          confirmedBy: 'manual',
+        };
+      }
+    }
+
+    existingMeta.editedAt = new Date().toISOString();
+    if (nextDescription) {
+      existingMeta.minimalDescription = nextDescription.slice(0, 150);
+    }
+
+    return this.prisma.neuralNode.update({
+      where: { id: existing.id },
+      data: {
+        label: nextLabel,
+        description: nextDescription,
+        metadata: existingMeta as Prisma.InputJsonValue,
+      },
+    });
+  }
+
+  /**
+   * Remove um ponto incorreto da linha do tempo (isolado por userId).
+   */
+  public async deleteTimelineNode(
+    userId: string,
+    nodeId: string
+  ): Promise<{ deleted: true; id: string }> {
+    const existing = await this.prisma.neuralNode.findFirst({
+      where: { id: nodeId, userId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      throw new AppError('Ponto da linha do tempo não encontrado.', 404);
+    }
+
+    await this.prisma.neuralNode.delete({
+      where: { id: existing.id },
+    });
+
+    return { deleted: true, id: existing.id };
+  }
+
+  /**
+   * Confirma a linha do tempo de eventos do usuário (marcando status = 'confirmed'
+   * e registrando timelineConfirmedAt no Neon em transação única).
+   */
+  public async confirmTimeline(
+    userId: string,
+    input: { nodeIds?: string[]; dateKey?: string }
+  ): Promise<{
+    confirmedCount: number;
+    confirmedAt: string;
+    confirmedNodeIds: string[];
+  }> {
+    const nowIso = new Date().toISOString();
+    let whereClause: Prisma.NeuralNodeWhereInput = { userId };
+
+    if (input.nodeIds && input.nodeIds.length > 0) {
+      whereClause = {
+        userId,
+        id: { in: input.nodeIds.slice(0, 100) },
+      };
+    } else if (input.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(input.dateKey)) {
+      const start = new Date(`${input.dateKey}T00:00:00.000Z`);
+      const end = new Date(`${input.dateKey}T23:59:59.999Z`);
+      whereClause = {
+        userId,
+        createdAt: { gte: start, lte: end },
+      };
+    }
+
+    const targets = await this.prisma.neuralNode.findMany({
+      where: whereClause,
+      orderBy: { createdAt: 'asc' },
+      take: 100,
+    });
+
+    if (targets.length === 0) {
+      return {
+        confirmedCount: 0,
+        confirmedAt: nowIso,
+        confirmedNodeIds: [],
+      };
+    }
+
+    await this.prisma.$transaction(
+      targets.map((node, index) => {
+        const meta =
+          node.metadata && typeof node.metadata === 'object'
+            ? { ...(node.metadata as Record<string, unknown>) }
+            : {};
+        meta.status = 'confirmed';
+        meta.timelineConfirmedAt = nowIso;
+        if (index > 0 && !meta.previousEventId) {
+          meta.previousEventId = targets[index - 1].id;
+        }
+        return this.prisma.neuralNode.update({
+          where: { id: node.id },
+          data: {
+            metadata: meta as Prisma.InputJsonValue,
+          },
+        });
+      })
+    );
+
+    return {
+      confirmedCount: targets.length,
+      confirmedAt: nowIso,
+      confirmedNodeIds: targets.map((t) => t.id),
     };
   }
 

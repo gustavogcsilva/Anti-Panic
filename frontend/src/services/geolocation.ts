@@ -81,7 +81,79 @@ export interface ReverseGeocodedPlace {
   isPoi: boolean;
 }
 
-const reverseGeocodeCache = new Map<string, ReverseGeocodedPlace | null>();
+interface SpatialGeocodeEntry {
+  latitude: number;
+  longitude: number;
+  value: ReverseGeocodedPlace | null;
+  expiresAt: number;
+}
+
+const GEOCODE_CACHE_RADIUS_METERS = 65;
+const GEOCODE_CACHE_TTL_MS = 15 * 60 * 1000;
+const GEOCODE_CACHE_MAX_ENTRIES = 100;
+const spatialReverseGeocodeCache: SpatialGeocodeEntry[] = [];
+const inflightReverseGeocode = new Map<string, Promise<ReverseGeocodedPlace | null>>();
+
+function haversineDistanceMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6_371_000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function clearReverseGeocodeCache(): void {
+  spatialReverseGeocodeCache.length = 0;
+  inflightReverseGeocode.clear();
+}
+
+function findSpatialCacheHit(
+  latitude: number,
+  longitude: number,
+  now = Date.now()
+): { hit: true; value: ReverseGeocodedPlace | null } | { hit: false } {
+  for (let i = spatialReverseGeocodeCache.length - 1; i >= 0; i -= 1) {
+    const entry = spatialReverseGeocodeCache[i];
+    if (entry.expiresAt <= now) {
+      spatialReverseGeocodeCache.splice(i, 1);
+      continue;
+    }
+    if (
+      haversineDistanceMeters(latitude, longitude, entry.latitude, entry.longitude) <=
+      GEOCODE_CACHE_RADIUS_METERS
+    ) {
+      return { hit: true, value: entry.value };
+    }
+  }
+  return { hit: false };
+}
+
+function saveSpatialCacheEntry(
+  latitude: number,
+  longitude: number,
+  value: ReverseGeocodedPlace | null
+): void {
+  spatialReverseGeocodeCache.push({
+    latitude,
+    longitude,
+    value,
+    expiresAt: Date.now() + GEOCODE_CACHE_TTL_MS,
+  });
+  if (spatialReverseGeocodeCache.length > GEOCODE_CACHE_MAX_ENTRIES) {
+    spatialReverseGeocodeCache.splice(
+      0,
+      spatialReverseGeocodeCache.length - GEOCODE_CACHE_MAX_ENTRIES
+    );
+  }
+}
 
 const POI_CATEGORY_MAP: Record<string, string> = {
   restaurant: 'RESTAURANTE',
@@ -111,109 +183,122 @@ const POI_CATEGORY_MAP: Record<string, string> = {
 };
 
 /**
- * Reverse geocoding via Nominatim (OpenStreetMap) com cache local por ~100m
- * para identificar estabelecimentos próximos (restaurante, café, parque, shopping, clínica)
- * com fallback gracioso para o bairro ou rua.
+ * Reverse geocoding via Nominatim (OpenStreetMap) com cache espacial (~65m + TTL 15 min)
+ * e deduplicação de requisições em voo para evitar chamadas HTTP externas redundantes.
  */
 export async function reverseGeocodeNearbyPlace(
   latitude: number,
   longitude: number
 ): Promise<ReverseGeocodedPlace | null> {
-  const cacheKey = `${latitude.toFixed(3)},${longitude.toFixed(3)}`;
-  if (reverseGeocodeCache.has(cacheKey)) {
-    return reverseGeocodeCache.get(cacheKey) ?? null;
+  const cached = findSpatialCacheHit(latitude, longitude);
+  if (cached.hit) {
+    return cached.value;
   }
 
-  try {
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 5000);
-    const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
-        String(latitude)
-      )}&lon=${encodeURIComponent(String(longitude))}&zoom=18&addressdetails=1`,
-      {
-        headers: {
-          Accept: 'application/json',
-          'Accept-Language': 'pt-BR,pt;q=0.9',
-        },
-        signal: controller.signal,
+  const inflightKey = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
+  const existingRequest = inflightReverseGeocode.get(inflightKey);
+  if (existingRequest) {
+    return existingRequest;
+  }
+
+  const fetchPromise = (async (): Promise<ReverseGeocodedPlace | null> => {
+    try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+          String(latitude)
+        )}&lon=${encodeURIComponent(String(longitude))}&zoom=18&addressdetails=1`,
+        {
+          headers: {
+            Accept: 'application/json',
+            'Accept-Language': 'pt-BR,pt;q=0.9',
+          },
+          signal: controller.signal,
+        }
+      );
+      window.clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        saveSpatialCacheEntry(latitude, longitude, null);
+        return null;
       }
-    );
-    window.clearTimeout(timeoutId);
 
-    if (!response.ok) {
-      reverseGeocodeCache.set(cacheKey, null);
+      const data = (await response.json()) as {
+        name?: string;
+        type?: string;
+        category?: string;
+        display_name?: string;
+        address?: Record<string, string | undefined>;
+      };
+
+      const addr = data.address ?? {};
+      const rawType = (data.type ?? '').toLowerCase();
+      const mappedCategory = POI_CATEGORY_MAP[rawType];
+
+      const poiName =
+        data.name?.trim() ||
+        addr.restaurant ||
+        addr.cafe ||
+        addr.bar ||
+        addr.mall ||
+        addr.clinic ||
+        addr.hospital ||
+        addr.park ||
+        addr.amenity ||
+        addr.shop ||
+        addr.leisure ||
+        '';
+
+      const neighborhood =
+        addr.suburb || addr.neighbourhood || addr.city_district || addr.quarter || '';
+      const street = addr.road || addr.pedestrian || '';
+      const city = addr.city || addr.town || addr.municipality || '';
+
+      const addressParts = [street, neighborhood, city].filter(Boolean);
+      const addressLabel = (
+        addressParts.join(', ') ||
+        data.display_name ||
+        ''
+      ).slice(0, 140);
+
+      if (poiName) {
+        const result: ReverseGeocodedPlace = {
+          placeName: poiName.slice(0, 100),
+          placeCategory:
+            mappedCategory || (data.category === 'amenity' ? 'ESTABELECIMENTO' : 'OUTRO'),
+          addressLabel,
+          isPoi: true,
+        };
+        saveSpatialCacheEntry(latitude, longitude, result);
+        return result;
+      }
+
+      const fallbackName = neighborhood
+        ? `região de ${neighborhood}`
+        : street || city || '';
+      if (fallbackName) {
+        const result: ReverseGeocodedPlace = {
+          placeName: fallbackName.slice(0, 100),
+          placeCategory: 'BAIRRO',
+          addressLabel,
+          isPoi: false,
+        };
+        saveSpatialCacheEntry(latitude, longitude, result);
+        return result;
+      }
+
+      saveSpatialCacheEntry(latitude, longitude, null);
       return null;
+    } catch {
+      return null;
+    } finally {
+      inflightReverseGeocode.delete(inflightKey);
     }
+  })();
 
-    const data = (await response.json()) as {
-      name?: string;
-      type?: string;
-      category?: string;
-      display_name?: string;
-      address?: Record<string, string | undefined>;
-    };
-
-    const addr = data.address ?? {};
-    const rawType = (data.type ?? '').toLowerCase();
-    const mappedCategory = POI_CATEGORY_MAP[rawType];
-
-    const poiName =
-      data.name?.trim() ||
-      addr.restaurant ||
-      addr.cafe ||
-      addr.bar ||
-      addr.mall ||
-      addr.clinic ||
-      addr.hospital ||
-      addr.park ||
-      addr.amenity ||
-      addr.shop ||
-      addr.leisure ||
-      '';
-
-    const neighborhood =
-      addr.suburb || addr.neighbourhood || addr.city_district || addr.quarter || '';
-    const street = addr.road || addr.pedestrian || '';
-    const city = addr.city || addr.town || addr.municipality || '';
-
-    const addressParts = [street, neighborhood, city].filter(Boolean);
-    const addressLabel = (
-      addressParts.join(', ') ||
-      data.display_name ||
-      ''
-    ).slice(0, 140);
-
-    if (poiName) {
-      const result: ReverseGeocodedPlace = {
-        placeName: poiName.slice(0, 100),
-        placeCategory: mappedCategory || (data.category === 'amenity' ? 'ESTABELECIMENTO' : 'OUTRO'),
-        addressLabel,
-        isPoi: true,
-      };
-      reverseGeocodeCache.set(cacheKey, result);
-      return result;
-    }
-
-    const fallbackName = neighborhood
-      ? `região de ${neighborhood}`
-      : street || city || '';
-    if (fallbackName) {
-      const result: ReverseGeocodedPlace = {
-        placeName: fallbackName.slice(0, 100),
-        placeCategory: 'BAIRRO',
-        addressLabel,
-        isPoi: false,
-      };
-      reverseGeocodeCache.set(cacheKey, result);
-      return result;
-    }
-
-    reverseGeocodeCache.set(cacheKey, null);
-    return null;
-  } catch {
-    return null;
-  }
+  inflightReverseGeocode.set(inflightKey, fetchPromise);
+  return fetchPromise;
 }
 
 export function watchDevicePosition(

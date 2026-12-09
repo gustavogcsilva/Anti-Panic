@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/ProtectedRoute';
 import { BackendColdStartBanner } from './components/common/BackendColdStartBanner';
@@ -10,13 +10,27 @@ import { LocationCheckinProvider } from './contexts/LocationCheckinContext';
 import { MusicPlayerProvider } from './contexts/MusicPlayerContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ForgotPassword } from './pages/ForgotPassword';
-import { Chat } from './pages/Chat';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
-import { NeuralMap } from './pages/NeuralMap';
-import { Preferences } from './pages/Preferences';
 import { Register } from './pages/Register';
 import { ResetPassword } from './pages/ResetPassword';
+
+// Lazy-loading de módulos pesados (Three.js na Rede Neural 3D, Chat e Preferências)
+const Chat = lazy(() => import('./pages/Chat').then((m) => ({ default: m.Chat })));
+const NeuralMap = lazy(() =>
+  import('./pages/NeuralMap').then((m) => ({ default: m.NeuralMap }))
+);
+const Preferences = lazy(() =>
+  import('./pages/Preferences').then((m) => ({ default: m.Preferences }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#050B18] text-xs font-semibold text-cyan-300">
+      Carregando módulo do Respira...
+    </div>
+  );
+}
 
 function OnboardingGate() {
   const { isAuthenticated, isLoading, onboardingCompleted, user } = useAuth();
@@ -51,6 +65,7 @@ export function App() {
         <MusicPlayerProvider>
           <BrowserRouter>
             <LocationCheckinProvider>
+              <Suspense fallback={<RouteLoadingFallback />}>
         <Routes>
           <Route
             path="/login"
@@ -126,6 +141,7 @@ export function App() {
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+              </Suspense>
           <OnboardingGate />
           <LocationCheckinOverlay />
           <RoutineConfirmationOverlay />

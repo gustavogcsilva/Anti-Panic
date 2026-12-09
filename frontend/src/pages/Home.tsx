@@ -1,4 +1,4 @@
-import { MessageCircleHeart, RefreshCw, Volume2 } from 'lucide-react';
+import { Brain, MessageCircleHeart, RefreshCw, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { TrustedContactsCard } from '../components/contacts/TrustedContactsCard';
@@ -155,6 +155,31 @@ export function Home() {
             </div>
             <span className="shrink-0 rounded-xl bg-calm-50 px-3 py-1.5 text-xs font-semibold text-calm-700">
               Abrir chat
+            </span>
+          </Link>
+        </div>
+
+        {/* Card de Acesso Rápido à Rede Neural 3D, Rotinas e Mapas */}
+        <div className="w-full">
+          <Link
+            to="/neural"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-calm-200 bg-white/95 p-4 text-left shadow-sm transition hover:border-calm-400 hover:shadow-md"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-teal-400">
+                <Brain className="h-6 w-6" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-slate-800">
+                  Rede Neural 3D &amp; Rotinas
+                </p>
+                <p className="text-xs text-slate-500">
+                  Visualize nós com data/hora, confirme rotinas e abra locais no mapa nativo
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-xl bg-calm-50 px-3 py-1.5 text-xs font-semibold text-calm-700">
+              Explorar
             </span>
           </Link>
         </div>

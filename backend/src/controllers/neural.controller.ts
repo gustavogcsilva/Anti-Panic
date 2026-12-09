@@ -81,6 +81,7 @@ const locationCheckinSchema = z
       .enum([
         'RETURN_HOME_FROM_WORK',
         'RETURN_HOME_FROM_OUTING',
+        'LEFT_SAVED_LOCATION',
         'POI_VISIT',
         'SAVED_LOCATION',
         'MANUAL',
@@ -91,6 +92,31 @@ const locationCheckinSchema = z
     latitude: z.number().finite().min(-90).max(90).optional(),
     longitude: z.number().finite().min(-180).max(180).optional(),
     addressLabel: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
+const updateTimelineNodeSchema = z
+  .object({
+    label: z.string().trim().min(2).max(160).optional(),
+    description: z.string().trim().max(500).optional(),
+    locationName: z.string().trim().max(120).optional(),
+  })
+  .strict()
+  .refine(
+    (data) =>
+      data.label !== undefined ||
+      data.description !== undefined ||
+      data.locationName !== undefined,
+    { message: 'Informe ao menos um campo para atualizar.' }
+  );
+
+const confirmTimelineSchema = z
+  .object({
+    nodeIds: z.array(z.string().uuid()).max(100).optional(),
+    dateKey: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
   })
   .strict();
 
@@ -215,6 +241,61 @@ export class NeuralController {
       const parsed = locationCheckinSchema.parse(req.body ?? {});
       const result = await this.neuralService.recordLocationCheckin(req.user.id, parsed);
 
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async updateTimelineNode(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const nodeId = z.string().uuid('ID de nó inválido.').parse(req.params.id);
+      const parsed = updateTimelineNodeSchema.parse(req.body ?? {});
+      const node = await this.neuralService.updateTimelineNode(req.user.id, nodeId, parsed);
+      res.status(200).json({ node });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async deleteTimelineNode(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const nodeId = z.string().uuid('ID de nó inválido.').parse(req.params.id);
+      const result = await this.neuralService.deleteTimelineNode(req.user.id, nodeId);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async confirmTimeline(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const parsed = confirmTimelineSchema.parse(req.body ?? {});
+      const result = await this.neuralService.confirmTimeline(req.user.id, parsed);
       res.status(200).json(result);
     } catch (error) {
       next(error);

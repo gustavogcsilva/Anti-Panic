@@ -376,6 +376,87 @@ async function runSuite() {
     );
     console.log('  ✔ Nó automático do agente com data/hora, descrição minimalista e insights validado.');
 
+    console.log('▶ [FUNCIONAL 13/13] Saída/Chegada de local dispara popup, edição e confirmação da linha do tempo...');
+    // Cadastra Residência e Trabalho no perfil do Usuário A
+    const locSetup = await requestJson(baseUrl, '/api/onboarding/locations', {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        locationPermissionEnabled: true,
+        savedLocations: [
+          {
+            id: 'loc-casa-e2e',
+            category: 'RESIDENCIA',
+            name: 'Casa Teste',
+            latitude: -8.05,
+            longitude: -34.9,
+            radiusMeters: 150,
+          },
+          {
+            id: 'loc-trab-e2e',
+            category: 'TRABALHO',
+            name: 'Escritório Teste',
+            latitude: -8.07,
+            longitude: -34.92,
+            radiusMeters: 150,
+          },
+        ],
+      },
+    });
+    assert.strictEqual(locSetup.status, 200);
+
+    // 1. Está na Residência
+    const pingHome = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: { latitude: -8.05, longitude: -34.9, cooldownMinutes: 1 },
+    });
+    assert.strictEqual(pingHome.status, 200);
+
+    // 2. Sai da Residência para ponto externo -> deve disparar popup LEFT_SAVED_LOCATION
+    const pingLeftHome = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: { latitude: -8.06, longitude: -34.91, cooldownMinutes: 1 },
+    });
+    assert.strictEqual(pingLeftHome.status, 200);
+    assert.strictEqual(
+      pingLeftHome.data.inAppPrompt?.triggerType,
+      'LEFT_SAVED_LOCATION',
+      'Sair de local cadastrado deve disparar popup contextual LEFT_SAVED_LOCATION'
+    );
+
+    // 3. Chega no Trabalho -> deve disparar popup SAVED_LOCATION
+    const pingArriveWork = await requestJson(baseUrl, '/api/neural/location-ping', {
+      method: 'POST',
+      token: tokenA,
+      body: { latitude: -8.07, longitude: -34.92, cooldownMinutes: 1 },
+    });
+    assert.strictEqual(pingArriveWork.status, 200);
+    assert.strictEqual(
+      pingArriveWork.data.inAppPrompt?.triggerType,
+      'SAVED_LOCATION',
+      'Chegar no Trabalho deve disparar popup contextual SAVED_LOCATION'
+    );
+
+    // 4. Edita e confirma a linha do tempo
+    const editNodeRes = await requestJson(baseUrl, `/api/neural/nodes/${agentNode.id}`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { label: 'Conversa revisada <script>alert(1)</script>' },
+    });
+    assert.strictEqual(editNodeRes.status, 200);
+    assert.ok(!String(editNodeRes.data.node.label).includes('<script'));
+
+    const confirmTimelineRes = await requestJson(baseUrl, '/api/neural/timeline/confirm', {
+      method: 'POST',
+      token: tokenA,
+      body: { nodeIds: [agentNode.id] },
+    });
+    assert.strictEqual(confirmTimelineRes.status, 200);
+    assert.strictEqual(confirmTimelineRes.data.confirmedCount, 1);
+    console.log('  ✔ Popup de saída/chegada, edição sanitizada e confirmação da linha do tempo validados.');
+
     // =========================================================================
     // 2. TESTES DE VULNERABILIDADE E SEGURANÇA
     // =========================================================================

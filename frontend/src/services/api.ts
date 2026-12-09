@@ -458,6 +458,30 @@ export const api = {
       body: JSON.stringify(payload ?? {}),
     }),
 
+  updateTimelineNode: (
+    id: string,
+    payload: { label?: string; description?: string; locationName?: string }
+  ) =>
+    request<{ node: NeuralNode }>(`/api/neural/nodes/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteTimelineNode: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/neural/nodes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  confirmTimeline: (payload?: { nodeIds?: string[]; dateKey?: string }) =>
+    request<{
+      confirmedCount: number;
+      confirmedAt: string;
+      confirmedNodeIds: string[];
+    }>('/api/neural/timeline/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
   analyzeNeuralSession: (payload?: {
     sessionId?: string;
     messages?: Array<{

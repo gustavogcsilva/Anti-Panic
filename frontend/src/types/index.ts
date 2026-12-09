@@ -41,6 +41,7 @@ export type PresenceZone =
 export type InAppPromptTriggerType =
   | 'RETURN_HOME_FROM_WORK'
   | 'RETURN_HOME_FROM_OUTING'
+  | 'LEFT_SAVED_LOCATION'
   | 'POI_VISIT'
   | 'SAVED_LOCATION';
 

@@ -44,6 +44,15 @@ export function createNeuralRouter(controller = new NeuralController()): Router 
   neuralRouter.post('/sync-progress', pingRateLimiter, (req, res, next) =>
     controller.syncProgress(req, res, next)
   );
+  neuralRouter.patch('/nodes/:id', pingRateLimiter, (req, res, next) =>
+    controller.updateTimelineNode(req, res, next)
+  );
+  neuralRouter.delete('/nodes/:id', pingRateLimiter, (req, res, next) =>
+    controller.deleteTimelineNode(req, res, next)
+  );
+  neuralRouter.post('/timeline/confirm', pingRateLimiter, (req, res, next) =>
+    controller.confirmTimeline(req, res, next)
+  );
 
   return neuralRouter;
 }
