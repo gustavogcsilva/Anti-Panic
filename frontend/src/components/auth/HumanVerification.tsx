@@ -1,5 +1,5 @@
 import { CheckCircle2, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api } from '../../services/api';
 import type { CaptchaChallenge } from '../../types';
 
@@ -10,126 +10,262 @@ interface HumanVerificationProps {
   resetSignal?: number;
 }
 
+function parseMathQuestion(question: string): number | null {
+  const match = question.match(/(\d+)\s*\+\s*(\d+)/);
+  if (!match) return null;
+  const a = Number(match[1]);
+  const b = Number(match[2]);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return a + b;
+}
+
+function createLocalFallbackQuestion(): { question: string; expectedAnswer: number } {
+  const a = Math.floor(Math.random() * 8) + 2; // 2..9
+  const b = Math.floor(Math.random() * 9) + 1; // 1..9
+  return {
+    question: `Quanto é ${a} + ${b}?`,
+    expectedAnswer: a + b,
+  };
+}
+
 export function HumanVerification({
   onTokenChange,
   resetSignal = 0,
 }: HumanVerificationProps) {
   const [challenge, setChallenge] = useState<CaptchaChallenge | null>(null);
+  const [localFallback, setLocalFallback] = useState<{
+    question: string;
+    expectedAnswer: number;
+  }>(() => createLocalFallbackQuestion());
+  const [answer, setAnswer] = useState('');
   const [isLoading, setIsLoading] = useState(true);
-  const [isChecking, setIsChecking] = useState(false);
+  const [isConfirming, setIsConfirming] = useState(false);
   const [isVerified, setIsVerified] = useState(false);
-  const [honeypot, setHoneypot] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const mountedAtRef = useRef<number>(Date.now());
 
-  const loadChallenge = useCallback(async () => {
-    setIsLoading(true);
-    setIsChecking(false);
-    setIsVerified(false);
-    setErrorMessage(null);
-    mountedAtRef.current = Date.now();
-    onTokenChange(null);
+  const loadChallenge = useCallback(
+    async (focusInput = false) => {
+      setIsLoading(true);
+      setIsConfirming(false);
+      setIsVerified(false);
+      setAnswer('');
+      setErrorMessage(null);
+      mountedAtRef.current = Date.now();
+      onTokenChange(null);
 
-    try {
-      const nextChallenge = await api.getCaptcha();
-      setChallenge(nextChallenge);
-    } catch {
-      setErrorMessage('Não foi possível carregar a verificação. Verifique sua conexão.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [onTokenChange]);
+      try {
+        const nextChallenge = await api.getCaptcha();
+        setChallenge(nextChallenge);
+      } catch {
+        setChallenge(null);
+        setLocalFallback(createLocalFallbackQuestion());
+      } finally {
+        setIsLoading(false);
+        if (focusInput) {
+          window.setTimeout(() => inputRef.current?.focus(), 30);
+        }
+      }
+    },
+    [onTokenChange]
+  );
 
   useEffect(() => {
-    void loadChallenge();
+    void loadChallenge(false);
   }, [loadChallenge, resetSignal]);
 
-  const handleToggleCheckbox = (checked: boolean) => {
-    if (!checked) {
-      setIsVerified(false);
-      setIsChecking(false);
-      onTokenChange(null);
+  const activeQuestion =
+    challenge && parseMathQuestion(challenge.question) !== null
+      ? challenge.question
+      : localFallback.question;
+
+  const activeExpectedAnswer =
+    challenge && parseMathQuestion(challenge.question) !== null
+      ? parseMathQuestion(challenge.question)
+      : localFallback.expectedAnswer;
+
+  const handleConfirm = async () => {
+    const normalized = String(answer).trim();
+    if (!normalized) {
+      setErrorMessage('Digite o resultado da soma para confirmar que você não é um robô.');
+      inputRef.current?.focus();
       return;
     }
 
-    // Honeypot anti-bot: se preenchido por script automatizado, bloqueia silenciosamente
-    if (honeypot.trim().length > 0 || !challenge) {
+    const numericAnswer = Number(normalized);
+    if (!Number.isInteger(numericAnswer)) {
+      setErrorMessage('Informe apenas números inteiros (ex: 7).');
+      inputRef.current?.focus();
+      return;
+    }
+
+    if (activeExpectedAnswer !== null && numericAnswer !== activeExpectedAnswer) {
       setIsVerified(false);
       onTokenChange(null);
+      setAnswer('');
+      setErrorMessage('Resposta incorreta. Tente o novo desafio abaixo.');
+      setLocalFallback(createLocalFallbackQuestion());
+      try {
+        const refreshed = await api.getCaptcha();
+        setChallenge(refreshed);
+      } catch {
+        setChallenge(null);
+      }
+      window.setTimeout(() => inputRef.current?.focus(), 30);
       return;
     }
 
     setErrorMessage(null);
-    setIsChecking(true);
+    setIsConfirming(true);
 
-    const interactionMs = Math.max(150, Date.now() - mountedAtRef.current);
-    window.setTimeout(() => {
-      setIsChecking(false);
+    try {
+      let activeChallenge = challenge;
+
+      // Caso o servidor estivesse acordando quando o componente montou, tenta sincronizar o token agora
+      if (!activeChallenge) {
+        try {
+          const fresh = await api.getCaptcha();
+          setChallenge(fresh);
+          activeChallenge = fresh;
+          const freshExpected = parseMathQuestion(fresh.question);
+          if (freshExpected !== null && freshExpected !== numericAnswer) {
+            setIsConfirming(false);
+            setAnswer('');
+            setErrorMessage('Conexão restaurada! Responda ao novo desafio acima para confirmar.');
+            window.setTimeout(() => inputRef.current?.focus(), 30);
+            return;
+          }
+        } catch {
+          setIsConfirming(false);
+          setErrorMessage(
+            'O servidor está iniciando. Aguarde alguns segundos e clique em Confirmar novamente.'
+          );
+          return;
+        }
+      }
+
+      const interactionMs = Math.max(150, Date.now() - mountedAtRef.current);
+      const isCheckboxBackend =
+        activeChallenge.mode === 'checkbox' ||
+        parseMathQuestion(activeChallenge.question) === null;
+
+      const signedToken = isCheckboxBackend
+        ? `${activeChallenge.challengeToken}:human:${interactionMs}`
+        : `${activeChallenge.challengeToken}:${normalized}`;
+
       setIsVerified(true);
-      onTokenChange(`${challenge.challengeToken}:human:${interactionMs}`);
-    }, 180);
+      onTokenChange(signedToken);
+    } finally {
+      setIsConfirming(false);
+    }
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void handleConfirm();
+    }
   };
 
   return (
-    <div className="rounded-2xl border border-[#1E3A6E] bg-[#0B1730] p-4 shadow-sm">
-      {/* Campo honeypot invisível para bloquear bots automatizados */}
-      <input
-        type="text"
-        tabIndex={-1}
-        autoComplete="off"
-        aria-hidden="true"
-        value={honeypot}
-        onChange={(e) => setHoneypot(e.target.value)}
-        className="sr-only"
-      />
-
-      <div className="flex items-center justify-between gap-3">
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-3 select-none">
-          <input
-            type="checkbox"
-            checked={isVerified || isChecking}
-            disabled={isLoading || !challenge}
-            onChange={(e) => handleToggleCheckbox(e.target.checked)}
-            aria-label="Não sou um robô"
-            className="h-5 w-5 rounded border-[#2A4E8F] bg-[#060D1F] accent-cyan-500 focus:ring-2 focus:ring-cyan-400"
-          />
-          <span className="text-sm font-semibold text-slate-100">
-            Não sou um robô
+    <div
+      className="relative z-10 rounded-2xl border border-[#1E3A6E] bg-[#0B1730] p-4 text-left shadow-sm"
+      data-testid="human-verification-card"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-cyan-400" />
+          <span className="text-xs font-bold uppercase tracking-wider text-cyan-200">
+            Verificação humana — Não sou um robô
           </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadChallenge(true)}
+          title="Gerar novo desafio"
+          aria-label="Gerar novo desafio"
+          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-slate-300 transition hover:bg-[#132952] hover:text-cyan-300"
+        >
+          <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+
+      <div className="mt-3">
+        <label
+          htmlFor="human-verification-answer"
+          className="mb-2 block text-sm font-semibold text-slate-100"
+        >
+          {activeQuestion}
         </label>
 
-        <div className="flex items-center gap-2 text-xs text-slate-300">
-          {isChecking ? (
-            <span className="inline-flex items-center gap-1 font-medium text-cyan-300">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Verificando...
-            </span>
-          ) : isVerified ? (
-            <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
-              <CheckCircle2 className="h-4 w-4" />
-              Verificado
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-              <ShieldCheck className="h-4 w-4 text-cyan-400" />
-              Proteção Respira
-            </span>
-          )}
+        <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+          <input
+            ref={inputRef}
+            id="human-verification-answer"
+            type="number"
+            inputMode="numeric"
+            disabled={false}
+            readOnly={false}
+            autoComplete="off"
+            value={answer}
+            onChange={(e) => {
+              setAnswer(e.target.value);
+              if (errorMessage) setErrorMessage(null);
+              if (isVerified) {
+                setIsVerified(false);
+                onTokenChange(null);
+              }
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder="Digite o resultado"
+            aria-label="Resposta da verificação humana"
+            className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#2A4E8F] bg-[#060D1F] px-3.5 py-2.5 text-sm font-semibold text-slate-100 placeholder:text-slate-400 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/30"
+          />
 
           <button
             type="button"
-            onClick={() => void loadChallenge()}
-            title="Renovar verificação"
-            aria-label="Renovar verificação"
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-slate-400 transition hover:bg-[#132952] hover:text-cyan-300"
+            onClick={() => void handleConfirm()}
+            disabled={isConfirming}
+            className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+              isVerified
+                ? 'border border-emerald-400/50 bg-emerald-600/25 text-emerald-200'
+                : 'bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-60'
+            }`}
           >
-            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+            {isConfirming ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Validando...
+              </>
+            ) : isVerified ? (
+              <>
+                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                Verificado
+              </>
+            ) : (
+              'Confirmar'
+            )}
           </button>
         </div>
       </div>
 
+      {isVerified && (
+        <p
+          role="status"
+          className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          Verificação concluída! Você já pode continuar.
+        </p>
+      )}
+
       {errorMessage && (
-        <p className="mt-2 text-xs font-medium text-rose-300">{errorMessage}</p>
+        <p role="alert" className="mt-2.5 text-xs font-medium text-rose-300">
+          {errorMessage}
+        </p>
       )}
     </div>
   );

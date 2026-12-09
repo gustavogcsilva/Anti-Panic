@@ -296,6 +296,7 @@ export interface AuthResponse {
 }
 
 export interface CaptchaChallenge {
+  mode?: 'math' | 'checkbox';
   question: string;
   challengeToken: string;
   expiresAt: number;

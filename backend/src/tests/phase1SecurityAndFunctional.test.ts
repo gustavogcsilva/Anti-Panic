@@ -1236,12 +1236,16 @@ async function runPhase1Suite() {
     console.log('  ✔ Check-in In-App -> Rede Neural 3D (focusedNodeId, emoção, tags) e Resumo Total validados.');
 
     console.log('▶ [FUNCIONAL 12/13] Verificação Humana checkbox + Defesa contra Prompt Injection no check-in In-App...');
-    // Verificação humana moderna ("Não sou um robô" checkbox HMAC)
+    // Verificação humana interativa ("Quanto é A + B?" assinada por HMAC)
     const challenge = createCaptchaChallenge();
-    assert.strictEqual(challenge.mode, 'checkbox');
-    assert.strictEqual(verifyCaptchaToken(`${challenge.challengeToken}:human:850`), true);
-    assert.strictEqual(verifyCaptchaToken(`${challenge.challengeToken}:bot:10`), false);
-    assert.strictEqual(verifyCaptchaToken('token-forjado:human:500'), false);
+    assert.strictEqual(challenge.mode, 'math');
+    const mathMatch = challenge.question.match(/(\d+)\s*\+\s*(\d+)/);
+    assert.ok(mathMatch, 'Desafio deve conter uma soma legível');
+    const expectedSum = Number(mathMatch[1]) + Number(mathMatch[2]);
+    assert.strictEqual(verifyCaptchaToken(`${challenge.challengeToken}:${expectedSum}`), true);
+    assert.strictEqual(verifyCaptchaToken(`${challenge.challengeToken}: ${expectedSum} `), true);
+    assert.strictEqual(verifyCaptchaToken(`${challenge.challengeToken}:${expectedSum + 1}`), false);
+    assert.strictEqual(verifyCaptchaToken('token-forjado:7'), false);
 
     // Prompt Injection no relato In-App -> criticalRisk preservado
     nextGeminiResponsePayload = {

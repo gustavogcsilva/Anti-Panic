@@ -5,14 +5,14 @@ const CAPTCHA_TTL_MS = 10 * 60 * 1000; // 10 minutos
 
 interface CaptchaChallengePayload {
   nonce: string;
-  mode: 'checkbox' | 'legacy_math';
+  mode: 'math' | 'checkbox' | 'legacy_math';
   expectedAnswer?: number;
   issuedAt: number;
   expiresAt: number;
 }
 
 export interface CaptchaChallengeResponse {
-  mode: 'checkbox';
+  mode: 'math';
   question: string;
   challengeToken: string;
   expiresAt: number;
@@ -26,17 +26,21 @@ function signPayload(encodedPayload: string): string {
 }
 
 /**
- * Gera um desafio moderno de verificação humana ("Não sou um robô") assinado por HMAC no servidor.
- * Formato do token retornado pelo cliente após marcar o checkbox:
- *   "<encodedPayload>.<signature>:human:<interactionMs>"
+ * Gera um desafio matemático simples de verificação humana ("Quanto é A + B?") assinado por HMAC no servidor.
+ * Formato do token retornado pelo cliente após responder:
+ *   "<encodedPayload>.<signature>:<respostaNumerica>"
  */
 export function createCaptchaChallenge(): CaptchaChallengeResponse {
   const issuedAt = Date.now();
   const expiresAt = issuedAt + CAPTCHA_TTL_MS;
+  const a = crypto.randomInt(2, 10);
+  const b = crypto.randomInt(1, 10);
+  const expectedAnswer = a + b;
 
   const payload: CaptchaChallengePayload = {
     nonce: crypto.randomBytes(16).toString('hex'),
-    mode: 'checkbox',
+    mode: 'math',
+    expectedAnswer,
     issuedAt,
     expiresAt,
   };
@@ -45,8 +49,8 @@ export function createCaptchaChallenge(): CaptchaChallengeResponse {
   const signature = signPayload(encodedPayload);
 
   return {
-    mode: 'checkbox',
-    question: 'Confirme que você não é um robô',
+    mode: 'math',
+    question: `Quanto é ${a} + ${b}?`,
     challengeToken: `${encodedPayload}.${signature}`,
     expiresAt,
   };
@@ -97,7 +101,17 @@ export function verifyCaptchaToken(captchaToken: string): boolean {
       return false;
     }
 
-    // Modo moderno: checkbox "Não sou um robô"
+    // Modo matemático padrão (e legado)
+    if (payload.mode === 'math' || payload.mode === 'legacy_math') {
+      const normalized = String(proofSegment).trim();
+      if (!/^-?\d+$/.test(normalized)) {
+        return false;
+      }
+      const parsedAnswer = Number(normalized);
+      return Number.isInteger(parsedAnswer) && payload.expectedAnswer === parsedAnswer;
+    }
+
+    // Retrocompatibilidade: modo checkbox "Não sou um robô"
     if (payload.mode === 'checkbox') {
       const [marker, rawMs] = proofSegment.split(':');
       if (marker !== 'human') {
@@ -107,9 +121,7 @@ export function verifyCaptchaToken(captchaToken: string): boolean {
       return Number.isFinite(interactionMs) && interactionMs >= 0 && interactionMs <= CAPTCHA_TTL_MS;
     }
 
-    // Retrocompatibilidade para desafios legados assinados
-    const parsedAnswer = Number(proofSegment);
-    return Number.isInteger(parsedAnswer) && payload.expectedAnswer === parsedAnswer;
+    return false;
   } catch {
     return false;
   }

@@ -69,13 +69,21 @@ function buildGraphForDeepLink(): NeuralGraphResponse {
 }
 
 describe('Register (Captcha moderno, Ver Senha, Confirmar Senha) & Deep Link focusNodeId', () => {
-  it('valida confirmação de senha em tempo real, botão mostrar/ocultar senha e bloqueio sem checkbox Não sou um robô', async () => {
+  it('valida confirmação de senha em tempo real, botão mostrar/ocultar senha e verificação humana interativa com resposta + Enter/Confirmar', async () => {
     const user = userEvent.setup();
-    vi.spyOn(api, 'getCaptcha').mockResolvedValue({
-      question: 'Confirme que você não é um robô',
-      challengeToken: 'payload.sig',
-      expiresAt: Date.now() + 600_000,
-    });
+    vi.spyOn(api, 'getCaptcha')
+      .mockResolvedValueOnce({
+        mode: 'math',
+        question: 'Quanto é 4 + 3?',
+        challengeToken: 'payload1.sig1',
+        expiresAt: Date.now() + 600_000,
+      })
+      .mockResolvedValue({
+        mode: 'math',
+        question: 'Quanto é 5 + 2?',
+        challengeToken: 'payload2.sig2',
+        expiresAt: Date.now() + 600_000,
+      });
     const registerSpy = vi.spyOn(api, 'register').mockResolvedValue({
       token: 'jwt-test-token',
       user: {
@@ -98,9 +106,9 @@ describe('Register (Captcha moderno, Ver Senha, Confirmar Senha) & Deep Link foc
       </MemoryRouter>
     );
 
-    // Tema azul-marinho presente e sem desafio matemático de soma
+    // Tema azul-marinho presente e desafio humano exibido com input sempre habilitado
     expect(container.innerHTML).toContain('#060D1F');
-    expect(screen.queryByText(/Quanto é/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Quanto é 4 \+ 3\?/i)).toBeInTheDocument();
 
     const submitBtn = screen.getByRole('button', { name: /Criar conta e continuar/i });
     expect(submitBtn).toBeDisabled();
@@ -125,19 +133,28 @@ describe('Register (Captcha moderno, Ver Senha, Confirmar Senha) & Deep Link foc
     expect(screen.getByText(/As senhas não coincidem/i)).toBeInTheDocument();
     expect(submitBtn).toBeDisabled();
 
-    // Corrige confirmação -> senhas coincidem, mas ainda bloqueado sem "Não sou um robô"
+    // Corrige confirmação -> senhas coincidem, mas ainda bloqueado sem verificação humana
     await user.clear(confirmInput);
     await user.type(confirmInput, 'SenhaForte123');
     expect(screen.getByText(/As senhas coincidem/i)).toBeInTheDocument();
     expect(submitBtn).toBeDisabled();
 
-    // Marca checkbox "Não sou um robô" -> habilita e envia com confirmarSenha + token :human:
-    const checkbox = await screen.findByRole('checkbox', { name: 'Não sou um robô' });
-    await user.click(checkbox);
+    // Testa resposta incorreta -> exibe feedback e gera novo desafio sem travar o campo
+    const answerInput = screen.getByLabelText('Resposta da verificação humana');
+    expect(answerInput).toBeEnabled();
+    await user.type(answerInput, '99');
+    await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+    expect(await screen.findByText(/Resposta incorreta/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Quanto é 5 \+ 2\?/i)).toBeInTheDocument();
+    expect(submitBtn).toBeDisabled();
+
+    // Responde corretamente (7) e confirma com Enter -> libera envio com token assinado
+    await user.type(answerInput, '7{Enter}');
 
     await waitFor(() => {
       expect(submitBtn).toBeEnabled();
     });
+    expect(screen.getByText(/Verificação concluída/i)).toBeInTheDocument();
 
     await user.click(submitBtn);
     await waitFor(() => {
@@ -145,7 +162,7 @@ describe('Register (Captcha moderno, Ver Senha, Confirmar Senha) & Deep Link foc
     });
     const sentPayload = registerSpy.mock.calls[0][0];
     expect(sentPayload.confirmarSenha).toBe('SenhaForte123');
-    expect(sentPayload.captchaToken).toContain('payload.sig:human:');
+    expect(sentPayload.captchaToken).toBe('payload2.sig2:7');
   });
 
   it('foca automaticamente o nó via deep link focusNodeId (Mobile 360x800 e Desktop 1440x900) e ignora IDs de terceiros', async () => {
