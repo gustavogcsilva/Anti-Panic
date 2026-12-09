@@ -310,7 +310,6 @@ export const api = {
     scheduledActivities: ScheduledActivity[];
     locationPermissionEnabled?: boolean;
     savedLocations?: SavedLocation[];
-    whatsappPhone?: string | null;
   }) =>
     request<{
       profile: UserProfile;
@@ -324,7 +323,6 @@ export const api = {
   updateOnboardingLocations: (payload: {
     locationPermissionEnabled: boolean;
     savedLocations: SavedLocation[];
-    whatsappPhone?: string | null;
   }) =>
     request<{ profile: UserProfile }>('/api/onboarding/locations', {
       method: 'PATCH',
