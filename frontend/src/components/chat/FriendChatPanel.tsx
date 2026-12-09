@@ -53,7 +53,12 @@ import {
   getOfflineOutbox,
   saveCachedMessages,
 } from '../../services/chatOfflineStore';
-import { generateAndDownloadChatReportPdf } from '../../services/pdfReportGenerator';
+import {
+  generateAndDownloadChatReportPdf,
+  type PdfNeuralReportContext,
+} from '../../services/pdfReportGenerator';
+import { extractNodeLocation } from '../neural/neuralGraphUtils';
+import { computeAnxietyIndex } from '../../utils/anxietyIndex';
 import type { ChatMessage, OnDemandSuggestionType } from '../../types';
 import { ThemeToggleButton } from '../theme/ThemeToggleButton';
 import { AudioMessageBubble } from './AudioMessageBubble';
@@ -752,8 +757,39 @@ export function FriendChatPanel({
 
     try {
       if (navigator.onLine) {
-        const { report } = await api.getChatReportData(filter);
-        generateAndDownloadChatReportPdf(report);
+        const [{ report }, neuralGraph] = await Promise.all([
+          api.getChatReportData(filter),
+          api.getNeuralGraph({ limit: 100 }).catch(() => null),
+        ]);
+        const neuralNodes = neuralGraph?.nodes ?? [];
+        const anxiety = computeAnxietyIndex({ nodes: neuralNodes, messages });
+        const topLocations = Array.from(
+          new Set(
+            neuralNodes
+              .map((n) => extractNodeLocation(n)?.name)
+              .filter((name): name is string => Boolean(name))
+          )
+        );
+        const biaCrossHighlights = neuralNodes
+          .filter((n) => {
+            const meta = (n.metadata ?? {}) as Record<string, unknown>;
+            return meta.source === 'agent_conversation' || meta.source === 'chat_session';
+          })
+          .slice(-3)
+          .map((n) => n.label);
+        const neuralContext: PdfNeuralReportContext | null = neuralGraph
+          ? {
+              totalNodes: neuralNodes.length,
+              totalEdges: neuralGraph.edges.length,
+              confirmedRoutinesCount: neuralNodes.filter((n) => n.type === 'HABIT').length,
+              topLocations,
+              biaCrossHighlights,
+              anxietyScore: anxiety.score,
+              anxietyLevel: anxiety.level,
+              preventiveInsight: anxiety.preventiveInsight,
+            }
+          : null;
+        generateAndDownloadChatReportPdf(report, neuralContext);
       } else {
         const offlineReport = buildOfflineReportFromMessages({
           userName: user?.nome ?? firstName,
@@ -762,7 +798,14 @@ export function FriendChatPanel({
           startDate: filter?.startDate,
           endDate: filter?.endDate,
         });
-        generateAndDownloadChatReportPdf(offlineReport);
+        const anxiety = computeAnxietyIndex({ messages });
+        generateAndDownloadChatReportPdf(offlineReport, {
+          totalNodes: 0,
+          totalEdges: 0,
+          anxietyScore: anxiety.score,
+          anxietyLevel: anxiety.level,
+          preventiveInsight: anxiety.preventiveInsight,
+        });
       }
       setIsPdfModalOpen(false);
       setStatusToast('Relatório em PDF gerado com sucesso!');
@@ -790,6 +833,17 @@ export function FriendChatPanel({
       }
     }
     return null;
+  }, [messages]);
+
+  // Monitora índice de ansiedade nas conversas com a Bia e dispara popup preventivo em índice alto
+  useEffect(() => {
+    if (messages.length === 0) return;
+    const assessment = computeAnxietyIndex({ messages });
+    if (assessment.shouldTriggerPopup && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('respira:anxiety-alert', { detail: assessment })
+      );
+    }
   }, [messages]);
 
   // Se a proteção por senha estiver ativada e a sessão ainda não foi desbloqueada,

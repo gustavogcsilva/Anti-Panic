@@ -4,10 +4,15 @@ import {
   Brain,
   Compass,
   FileText,
+  Home as HomeIcon,
+  LogIn,
   MessageCircleHeart,
   ShieldAlert,
+  Sparkles,
+  UserPlus,
   Wind,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RespiraLogo } from '../components/brand/RespiraLogo';
 import { FeatureShowcase } from '../components/landing/FeatureShowcase';
@@ -41,36 +46,109 @@ const PILLARS = [
 ];
 
 export function Landing() {
+  const [activeSection, setActiveSection] = useState<'top' | 'como-funciona'>('top');
+
+  useEffect(() => {
+    const handleScroll = () => {
+      const howEl = document.getElementById('como-funciona');
+      if (!howEl) return;
+      const rect = howEl.getBoundingClientRect();
+      setActiveSection(rect.top <= 160 ? 'como-funciona' : 'top');
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  const scrollToTop = () => {
+    setActiveSection('top');
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const scrollToHowItWorks = () => {
+    setActiveSection('como-funciona');
+    const el = document.getElementById('como-funciona');
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <div
+      id="top"
       data-testid="respira-landing-page"
-      className="min-h-screen bg-gradient-to-b from-[#F0F9FF] via-[#F8FCFF] to-[#ECFEFF] text-[#0F172A]"
+      className="min-h-screen overflow-x-hidden bg-gradient-to-b from-[#F0F9FF] via-[#F8FCFF] to-[#ECFEFF] text-[#0F172A]"
     >
-      {/* 1. Navbar Limpa */}
-      <header className="sticky top-0 z-30 border-b border-[#BAE6FD]/60 bg-[#F8FCFF]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <Link to="/" className="flex items-center gap-2.5">
-            <RespiraLogo size={38} />
-            <span className="text-lg font-extrabold tracking-tight text-[#0F172A]">
+      {/* 1. Navbar Fixa no Topo com Home, Como funciona, Entrar e Criar conta */}
+      <header
+        data-testid="landing-sticky-navbar"
+        className="sticky top-0 z-40 border-b border-[#BAE6FD]/70 bg-[#F8FCFF]/92 shadow-sm backdrop-blur-md"
+      >
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3.5 py-3 sm:px-6">
+          <button
+            type="button"
+            onClick={scrollToTop}
+            className="flex items-center gap-2.5 text-left"
+          >
+            <RespiraLogo size={36} />
+            <span className="text-base font-extrabold tracking-tight text-[#0F172A] sm:text-lg">
               Respira
             </span>
-          </Link>
+          </button>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <nav
+            aria-label="Navegação da Landing Page"
+            className="flex items-center gap-1 sm:gap-2"
+          >
+            <button
+              type="button"
+              onClick={scrollToTop}
+              data-testid="landing-nav-home"
+              aria-current={activeSection === 'top' ? 'page' : undefined}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 sm:text-sm ${
+                activeSection === 'top'
+                  ? 'bg-[#E0F2FE] text-[#0369A1] shadow-sm'
+                  : 'text-[#334155] hover:bg-[#F0F9FF] hover:text-[#0F172A]'
+              }`}
+            >
+              <HomeIcon className="h-4 w-4 shrink-0" />
+              <span className="hidden xs:inline sm:inline">Home</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={scrollToHowItWorks}
+              data-testid="landing-nav-how-it-works"
+              aria-current={activeSection === 'como-funciona' ? 'page' : undefined}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 sm:text-sm ${
+                activeSection === 'como-funciona'
+                  ? 'bg-[#E0F2FE] text-[#0369A1] shadow-sm'
+                  : 'text-[#334155] hover:bg-[#F0F9FF] hover:text-[#0F172A]'
+              }`}
+            >
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">Como funciona</span>
+              <span className="md:hidden">Sobre</span>
+            </button>
+          </nav>
+
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
             <Link
               to="/login"
               data-testid="landing-nav-login"
-              className="rounded-xl border border-[#BAE6FD] bg-[#FFFFFF] px-3.5 py-2 text-xs font-bold text-[#1E3A8A] transition hover:border-[#0EA5E9] hover:bg-[#F0F9FF] sm:px-4 sm:text-sm"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#BAE6FD] bg-[#FFFFFF] px-3 py-2 text-xs font-bold text-[#1E3A8A] transition hover:border-[#0EA5E9] hover:bg-[#F0F9FF] sm:px-4 sm:text-sm"
             >
-              Entrar
+              <LogIn className="h-3.5 w-3.5 shrink-0" />
+              <span>Entrar</span>
             </Link>
             <Link
               to="/register"
               data-testid="landing-nav-register"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0EA5E9] via-[#0284C7] to-[#1E3A8A] px-3.5 py-2 text-xs font-bold text-white shadow-md shadow-[#0EA5E9]/25 transition hover:brightness-110 sm:px-4 sm:text-sm"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0EA5E9] via-[#0284C7] to-[#1E3A8A] px-3 py-2 text-xs font-bold text-white shadow-md shadow-[#0EA5E9]/25 transition hover:brightness-110 sm:px-4 sm:text-sm"
             >
+              <UserPlus className="h-3.5 w-3.5 shrink-0" />
               <span>Criar conta</span>
-              <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         </div>
@@ -260,8 +338,25 @@ export function Landing() {
           }
         />
 
-        {/* 6. Três Pilares Visuais Rápidos */}
-        <section className="mx-auto max-w-6xl px-4 pb-12 pt-4 sm:px-6 sm:pb-16">
+        {/* 6. Como Funciona / O que é o Respira (Três Pilares Visuais Rápidos) */}
+        <section
+          id="como-funciona"
+          data-testid="landing-how-it-works-section"
+          className="scroll-mt-24 mx-auto max-w-6xl px-4 pb-12 pt-4 sm:px-6 sm:pb-16"
+        >
+          <div className="mb-6 flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E0F2FE] text-[#0284C7]">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div>
+              <span className="text-[11px] font-extrabold uppercase tracking-widest text-[#0284C7]">
+                O que é o Respira • Como funciona
+              </span>
+              <h2 className="text-xl font-extrabold text-[#0F172A] sm:text-2xl">
+                Prevenção de ansiedade em 3 passos simples
+              </h2>
+            </div>
+          </div>
           <div className="grid gap-5 md:grid-cols-3">
             {PILLARS.map((pillar) => {
               const Icon = pillar.icon;

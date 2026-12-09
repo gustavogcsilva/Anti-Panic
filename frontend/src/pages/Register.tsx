@@ -1,8 +1,10 @@
 import {
+  ArrowLeft,
   Calendar,
   CheckCircle2,
   Eye,
   EyeOff,
+  Home as HomeIcon,
   Lock,
   Mail,
   User,
@@ -83,6 +85,18 @@ export function Register() {
   return (
     <div className="flex min-h-screen w-full max-w-full items-center justify-center overflow-x-hidden bg-gradient-to-b from-[#060D1F] via-[#0B152B] to-[#102040] px-4 py-8">
       <div className="w-full max-w-md rounded-3xl border border-[#1E3560] bg-[#0B152B]/95 p-6 shadow-2xl backdrop-blur sm:p-7">
+        <div className="mb-4 flex items-center justify-start">
+          <Link
+            to="/"
+            data-testid="back-to-landing-button"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#1E3560] bg-[#102040] px-3 py-1.5 text-xs font-bold text-cyan-200 transition hover:border-cyan-400/60 hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <HomeIcon className="h-3.5 w-3.5" />
+            <span>Voltar para a Landing Page</span>
+          </Link>
+        </div>
+
         <div className="mb-6 text-center">
           <Link to="/" className="mx-auto mb-3 inline-flex justify-center">
             <RespiraLogo size={54} showHalo />

@@ -4,6 +4,7 @@ import http from 'http';
 import path from 'path';
 import { app } from '../app';
 import { prisma } from '../config/prisma';
+import { stripRepetitiveClosingQuestion } from '../services/chat.service';
 import { createCaptchaChallenge } from '../utils/captcha';
 
 function solveInternalCaptcha(): string {
@@ -497,8 +498,21 @@ async function runSuite() {
     assert.strictEqual(importRouteRes.status, 201);
     assert.strictEqual(importRouteRes.data.importedCount, 2);
     assert.ok(!String(importRouteRes.data.createdNodes[0].label).includes('<script'));
+
+    // 6. Valida que o filtro da Bia remove perguntas repetitivas de encerramento por tempo
+    const rawBiaWithClosing =
+      'Que bom que você desabafou comigo, estou aqui com você. Você gostaria de continuar a conversa ou prefere dar tchau por causa do tempo?';
+    const cleanedBia = stripRepetitiveClosingQuestion(rawBiaWithClosing);
+    assert.ok(
+      cleanedBia.includes('Que bom que você desabafou comigo'),
+      'Conteúdo acolhedor da Bia deve ser preservado'
+    );
+    assert.ok(
+      !/dar tchau|por causa do tempo/i.test(cleanedBia),
+      'Pergunta repetitiva de encerramento por tempo deve ser removida'
+    );
     console.log(
-      '  ✔ Popup de saída/chegada, edição sanitizada, confirmação persistente e importação de rota validados.'
+      '  ✔ Popup de saída/chegada, edição sanitizada, confirmação persistente, importação de rota e fluxo natural da Bia validados.'
     );
 
     // =========================================================================

@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Home as HomeIcon, Lock, Mail } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { HumanVerification } from '../components/auth/HumanVerification';
@@ -46,8 +46,20 @@ export function Login() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-calm-50 via-white to-calm-100/60 px-4 py-10">
+    <div className="flex min-h-screen items-center justify-center overflow-x-hidden bg-gradient-to-b from-calm-50 via-white to-calm-100/60 px-4 py-10">
       <div className="w-full max-w-md rounded-3xl border border-calm-100 bg-white/95 p-7 shadow-xl shadow-calm-900/5 backdrop-blur">
+        <div className="mb-4 flex items-center justify-start">
+          <Link
+            to="/"
+            data-testid="back-to-landing-button"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-calm-200 bg-calm-50/70 px-3 py-1.5 text-xs font-bold text-calm-800 transition hover:bg-calm-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <HomeIcon className="h-3.5 w-3.5" />
+            <span>Voltar para a Landing Page</span>
+          </Link>
+        </div>
+
         <div className="mb-7 text-center">
           <Link to="/" className="mx-auto mb-3 inline-flex justify-center">
             <RespiraLogo size={54} showHalo />

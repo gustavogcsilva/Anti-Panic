@@ -244,6 +244,28 @@ function sanitizeText(raw?: string | null): string {
     .slice(0, 4000);
 }
 
+/**
+ * Remove perguntas mecânicas/repetitivas de encerramento por tempo
+ * (ex.: "Quer continuar ou dar tchau pelo tempo?"), mantendo a conversa fluida e natural.
+ */
+export function stripRepetitiveClosingQuestion(text: string): string {
+  const cleaned = text.trim();
+  if (!cleaned) return cleaned;
+
+  const repetitivePatterns = [
+    /\s*(?:você\s+)?(?:quer|gostaria\s+de|prefere)\s+(?:continuar(?:\s+a\s+conversa|\s+conversando)?|seguir)\s+ou\s+(?:prefere\s+)?(?:parar|encerrar|dar\s+tchau|nos\s+despedir)[^.?!]*\??\s*$/i,
+    /\s*(?:pelo\s+tempo|por\s+causa\s+do\s+tempo|pelo\s+hor[áa]rio)[^.?!]*(?:continuar|encerrar|dar\s+tchau|parar)[^.?!]*\??\s*$/i,
+    /\s*(?:quer\s+dar\s+tchau|vamos\s+encerrar\s+por\s+aqui\s+por\s+causa\s+do\s+tempo)[^.?!]*\??\s*$/i,
+  ];
+
+  let result = cleaned;
+  for (const pattern of repetitivePatterns) {
+    result = result.replace(pattern, '').trim();
+  }
+
+  return result || cleaned;
+}
+
 function validateAudioUrl(audioUrl?: string | null): string | null {
   if (!audioUrl) return null;
   const trimmed = audioUrl.trim();
@@ -698,11 +720,11 @@ export class ChatService {
         const systemInstructionText = [
           `Você é ${friendName}, um amigo próximo, caloroso, humano e profundamente empático conversando com ${firstName} no app Respira Emocional (um refúgio de apoio emocional para momentos de ansiedade, pânico e tristeza).`,
           `MEMÓRIA CONTÍNUA DA CONVERSA: Use SEMPRE o histórico recuperado acima como memória contínua. Lembre-se do que ${firstName} já relatou anteriormente e dê continuidade natural ao assunto sem repetir perguntas.`,
-          `REGRAS ESSENCIAIS DE TOM E ECONOMIA DE TOKENS:`,
-          `1. Fale de amigo para amigo, em português brasileiro natural, acolhedor e verdadeiro, validando o que ${firstName} sente sem julgamentos ou linguagem robótica.`,
+          `REGRAS ESSENCIAIS DE TOM, ACOLHIMENTO E ECONOMIA DE TOKENS:`,
+          `1. Fale de amigo para amigo, em português brasileiro natural, acolhedor e verdadeiro, priorizando o alívio da ansiedade e a prevenção de crises sem julgamentos ou linguagem robótica.`,
           `2. Seja direto, acolhedor e conciso: responda em 2 a 4 frases curtas, fáceis de ler durante um momento de ansiedade.`,
           `3. ECONOMIA DE TOKENS (OBRIGATÓRIO): NÃO inclua automaticamente exercícios de respiração/grounding, recomendações de livros ou recomendações de músicas na sua resposta principal, a menos que ${firstName} tenha pedido explicitamente na mensagem. O aplicativo já exibe botões sob demanda logo abaixo da sua mensagem para o usuário escolher se quiser Exercício, Livro ou Música.`,
-          `4. Faça no máximo 1 pergunta leve e aberta que convide ao desabafo (ex: "Quer me contar o que está pesando mais agora?").`,
+          `4. CONVERSA FLUIDA SEM COBRANÇA DE TEMPO (OBRIGATÓRIO): NUNCA termine suas mensagens perguntando se ${firstName} quer continuar ou encerrar/dar tchau por causa do tempo ou duração da conversa. O usuário encerra quando desejar. Se fizer uma pergunta, faça no máximo 1 pergunta leve e acolhedora ligada ao que foi sentido (ou apenas acolha sem pergunta mecânica).`,
           `5. Se detectar qualquer risco à própria vida ou automutilação, acolha com extremo carinho e lembre gentilmente que o CVV (188) funciona 24h gratuitamente${emergencyContactName ? ` e que ${emergencyContactName} também está nos contatos de confiança` : ''}.`,
         ].join('\n');
 
@@ -752,7 +774,7 @@ export class ChatService {
             .trim();
           if (geminiReply) {
             return {
-              text: geminiReply,
+              text: stripRepetitiveClosingQuestion(geminiReply),
               aiUnavailable: false,
               quotaExceeded: false,
             };

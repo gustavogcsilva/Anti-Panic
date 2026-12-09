@@ -1,19 +1,24 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import { AnxietyPreventionPopup } from '../components/anxiety/AnxietyPreventionPopup';
 import {
   formatNodeDateTime,
   toMinimalDisplayDescription,
 } from '../components/neural/neuralGraphUtils';
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
 import { TimelineReviewPanel } from '../components/neural/TimelineReviewPanel';
+import { AuthProvider } from '../contexts/AuthContext';
 import { Landing } from '../pages/Landing';
+import { Login } from '../pages/Login';
 import { api } from '../services/api';
 import {
   clearReverseGeocodeCache,
   reverseGeocodeNearbyPlace,
 } from '../services/geolocation';
+import { generateAndDownloadChatReportPdf } from '../services/pdfReportGenerator';
 import type { NeuralGraphResponse } from '../types';
+import { computeAnxietyIndex } from '../utils/anxietyIndex';
 import {
   buildNativeMapUrl,
   buildNativeRouteMapUrl,
@@ -266,6 +271,9 @@ describe('Landing Page Azul & Rotas com Múltiplos Pontos (Google/Apple Maps + J
     );
 
     expect(screen.getByTestId('respira-landing-page')).toBeTruthy();
+    expect(screen.getByTestId('landing-sticky-navbar')).toBeTruthy();
+    expect(screen.getByTestId('landing-nav-home')).toBeTruthy();
+    expect(screen.getByTestId('landing-nav-how-it-works')).toBeTruthy();
     expect(screen.getByTestId('live-product-demo')).toBeTruthy();
     expect(screen.getByTestId('problem-highlight-banner')).toBeTruthy();
     expect(screen.getByTestId('breathing-pdf-box')).toBeTruthy();
@@ -351,5 +359,163 @@ describe('Landing Page Azul & Rotas com Múltiplos Pontos (Google/Apple Maps + J
     expect(parsedKml.points.length).toBe(2);
     expect(parsedKml.points[0].label).toBe('Parque');
     expect(parsedKml.points[0].latitude).toBeCloseTo(-8.0369, 4);
+  });
+});
+
+describe('Consolidação Final: Retorno à Landing, Cruzamento Bia, PDF com Ícone e Popup Preventivo', () => {
+  it('exibe botão "Voltar para a Landing Page" na tela de Login', () => {
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Login />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const backLink = screen.getByTestId('back-to-landing-button');
+    expect(backLink.getAttribute('href')).toBe('/');
+  });
+
+  it('exibe local exato do check-in e cruzamento com conversas da Bia na Rede Neural 3D', () => {
+    const graphWithCrossRef: NeuralGraphResponse = {
+      nodes: [
+        {
+          id: 'loc-work-1',
+          type: 'TRIGGER',
+          label: 'Chegada no Escritório Central',
+          description: 'Dia cheio de reuniões no Escritório Central.',
+          intensity: 7,
+          createdAt: '2026-12-09T13:00:00.000Z',
+          metadata: {
+            location: {
+              name: 'Escritório Central',
+              addressLabel: 'Av. Boa Viagem, 1200 - Recife',
+              latitude: -8.1194,
+              longitude: -34.8942,
+              confirmedBy: 'geofence',
+            },
+          },
+        },
+        {
+          id: 'bia-conv-1',
+          type: 'MOOD_CHECK',
+          label: 'Conversa com Bia: Pressão no Escritório Central',
+          description: 'Desabafei com a Bia sobre o ritmo no Escritório Central.',
+          intensity: 6,
+          createdAt: '2026-12-09T14:00:00.000Z',
+          metadata: {
+            source: 'agent_conversation',
+            practicalInsight: 'Pausas de 2 minutos após reuniões reduzem a tensão.',
+          },
+        },
+      ],
+      edges: [],
+      meta: { totalNodes: 2, totalEdges: 0 },
+    };
+
+    render(
+      <MemoryRouter>
+        <NeuralNetwork3D
+          initialData={graphWithCrossRef}
+          initialViewMode="list"
+          focusNodeId="loc-work-1"
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getAllByText(/Local Exato do Check-in/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Av\. Boa Viagem, 1200 - Recife/i).length).toBeGreaterThan(0);
+    const crossBoxes = screen.getAllByTestId('bia-cross-reference-box');
+    expect(crossBoxes[0].textContent).toContain('Conversa com Bia: Pressão no Escritório Central');
+  });
+
+  it('gera PDF completo com ícone oficial do Respira e resumo da Rede Neural 3D', () => {
+    const fileName = generateAndDownloadChatReportPdf(
+      {
+        generatedAt: '2026-12-09T18:00:00.000Z',
+        periodLabel: 'Todos os dias registrados',
+        userName: 'Maria Teste',
+        friendName: 'Bia',
+        totalMessages: 8,
+        totalAudioMessages: 2,
+        totalCrisisMessages: 1,
+        totalPanicActivations: 1,
+        topTriggers: [
+          {
+            label: 'Sobrecarga no trabalho',
+            occurrences: 2,
+            recommendation: 'Fazer pausas curtas de respiração.',
+          },
+        ],
+        practicalSuggestions: {
+          filmes: [],
+          livros: [],
+          musicas: [],
+          exercicios: ['Respiração 4-7-8'],
+          caminhadas: ['Caminhada leve de 10 min'],
+        },
+        overallConclusion: 'Evolução positiva com pausas guiadas.',
+        disclaimer: 'Relatório de apoio emocional.',
+        days: [],
+      },
+      {
+        totalNodes: 6,
+        totalEdges: 5,
+        confirmedRoutinesCount: 3,
+        topLocations: ['Casa', 'Escritório Central'],
+        biaCrossHighlights: ['Conversa com Bia sobre sobrecarga'],
+        anxietyScore: 55,
+        anxietyLevel: 'moderado',
+        preventiveInsight: 'Manter pausas de 2 min à tarde.',
+      }
+    );
+
+    expect(fileName).toBe('relatorio-respira-2026-12-09.pdf');
+  });
+
+  it('calcula índice alto de ansiedade e dispara o popup preventivo acolhedor', () => {
+    const assessment = computeAnxietyIndex({
+      nodes: [
+        {
+          id: 'cr-1',
+          type: 'CRISIS',
+          label: 'Pico de ansiedade no trânsito',
+          description: 'Coração acelerado e falta de ar.',
+          intensity: 9,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: 'tr-1',
+          type: 'TRIGGER',
+          label: 'Sobrecarga de prazos',
+          description: 'Muita pressão.',
+          intensity: 8,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      messages: [
+        {
+          id: 'm-1',
+          remetente: 'USER',
+          tipo: 'TEXT',
+          conteudoTexto: 'Estou com muita ansiedade, coração acelerado e falta de ar.',
+          criseRelacionada: true,
+          criadoEm: new Date().toISOString(),
+        },
+      ],
+    });
+
+    expect(assessment.level).toBe('alto');
+    expect(assessment.shouldTriggerPopup).toBe(true);
+
+    render(
+      <MemoryRouter>
+        <AnxietyPreventionPopup forcedAssessment={assessment} />
+      </MemoryRouter>
+    );
+
+    const popup = screen.getByTestId('anxiety-prevention-popup');
+    expect(popup.textContent).toContain('Vamos desacelerar juntos');
+    expect(popup.textContent).toContain('Respiração Guiada Rápida');
   });
 });

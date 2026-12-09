@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AnxietyPreventionPopup } from './components/anxiety/AnxietyPreventionPopup';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/ProtectedRoute';
 import { BackendColdStartBanner } from './components/common/BackendColdStartBanner';
 import { LocationCheckinOverlay } from './components/location/LocationCheckinOverlay';
@@ -174,6 +175,7 @@ export function App() {
           <OnboardingGate />
           <LocationCheckinOverlay />
           <RoutineConfirmationOverlay />
+          <AnxietyPreventionPopup />
           <BackendColdStartBanner />
             </LocationCheckinProvider>
           </BrowserRouter>

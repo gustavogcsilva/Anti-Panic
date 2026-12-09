@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Clock,
   ExternalLink,
+  FileDown,
   Loader2,
   MapPin,
   Navigation,
@@ -16,7 +17,9 @@ import {
 import { memo, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useOptionalLocationCheckin } from '../../contexts/LocationCheckinContext';
 import { api } from '../../services/api';
+import { generateAndDownloadChatReportPdf } from '../../services/pdfReportGenerator';
 import type { NeuralNode } from '../../types';
+import { computeAnxietyIndex } from '../../utils/anxietyIndex';
 import {
   buildNativeRouteMapUrl,
   ROUTE_IMPORT_BROWSER_NOTICE,
@@ -71,6 +74,7 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [isConfirmingAll, setIsConfirmingAll] = useState(false);
   const [isImportingRoute, setIsImportingRoute] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [localConfirmedAt, setLocalConfirmedAt] = useState<string | null>(null);
   const [localConfirmedIds, setLocalConfirmedIds] = useState<Set<string>>(new Set());
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -257,6 +261,50 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
     }
   };
 
+  const handleDownloadFullPdf = async () => {
+    if (isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    setError(null);
+    try {
+      const anxiety = computeAnxietyIndex({ nodes: chronologicalNodes });
+      const topLocations = Array.from(
+        new Set(
+          chronologicalNodes
+            .map((n) => extractNodeLocation(n)?.name)
+            .filter((name): name is string => Boolean(name))
+        )
+      );
+      const biaCrossHighlights = chronologicalNodes
+        .filter((n) => {
+          const meta = (n.metadata ?? {}) as Record<string, unknown>;
+          return meta.source === 'agent_conversation' || meta.source === 'chat_session';
+        })
+        .slice(-3)
+        .map((n) => n.label);
+
+      const { report } = await api.getChatReportData();
+      generateAndDownloadChatReportPdf(report, {
+        totalNodes: chronologicalNodes.length,
+        totalEdges: Math.max(0, chronologicalNodes.length - 1),
+        confirmedRoutinesCount: chronologicalNodes.filter((n) => n.type === 'HABIT').length,
+        topLocations,
+        biaCrossHighlights,
+        anxietyScore: anxiety.score,
+        anxietyLevel: anxiety.level,
+        preventiveInsight: anxiety.preventiveInsight,
+      });
+      setFeedback('Relatório completo em PDF baixado com sucesso!');
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível gerar o PDF agora. Tente novamente.'
+      );
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
   if (chronologicalNodes.length === 0) {
     return null;
   }
@@ -305,6 +353,21 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
               <ExternalLink className="h-3 w-3 opacity-75" />
             </a>
           )}
+
+          <button
+            type="button"
+            disabled={isDownloadingPdf}
+            onClick={() => void handleDownloadFullPdf()}
+            data-testid="timeline-download-pdf-button"
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-950/60 px-3 py-2 text-xs font-bold text-indigo-200 transition hover:bg-indigo-900/70 hover:text-white disabled:opacity-50"
+          >
+            {isDownloadingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FileDown className="h-3.5 w-3.5" />
+            )}
+            <span>Baixar PDF</span>
+          </button>
 
           <button
             type="button"

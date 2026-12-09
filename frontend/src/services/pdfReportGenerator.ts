@@ -3,13 +3,69 @@ import type { ChatReportData } from '../types';
 
 type RgbColor = [number, number, number];
 
+export interface PdfNeuralReportContext {
+  totalNodes: number;
+  totalEdges: number;
+  confirmedRoutinesCount?: number;
+  topLocations?: string[];
+  biaCrossHighlights?: string[];
+  anxietyScore?: number;
+  anxietyLevel?: 'baixo' | 'moderado' | 'alto';
+  preventiveInsight?: string;
+}
+
 /**
- * Gera e inicia o download do Relatório Profissional de Conversas e Gatilhos em PDF
- * do Respira Emocional, garantindo quebra de linha automática, cálculo exato de altura
- * dinâmica, margens internas adequadas e paginação limpa em todos os quadros
- * (Cabeçalho, Resumo, Visão Geral, Observações Diárias, Plano Prático e Aviso Ético).
+ * Desenha o símbolo oficial do Respira (rede neural + sopro de ar) vetorialmente no cabeçalho do PDF.
  */
-export function generateAndDownloadChatReportPdf(report: ChatReportData): void {
+function drawRespiraPdfLogo(doc: jsPDF, x: number, y: number, sizeMm: number): void {
+  const s = sizeMm / 64;
+  // Base azul-índigo arredondada com borda ciano suave
+  doc.setFillColor(30, 58, 138);
+  doc.setDrawColor(125, 211, 252);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(x, y, sizeMm, sizeMm, 3.2, 3.2, 'FD');
+
+  // Sinapses da rede neural
+  doc.setDrawColor(125, 211, 252);
+  doc.setLineWidth(0.35);
+  doc.line(x + 18 * s, y + 22 * s, x + 33 * s, y + 17 * s);
+  doc.line(x + 33 * s, y + 17 * s, x + 46 * s, y + 25 * s);
+  doc.line(x + 18 * s, y + 22 * s, x + 29 * s, y + 45 * s);
+  doc.line(x + 33 * s, y + 17 * s, x + 29 * s, y + 45 * s);
+  doc.line(x + 46 * s, y + 25 * s, x + 29 * s, y + 45 * s);
+
+  // Fluxo contínuo de ar / sopro
+  doc.setDrawColor(224, 242, 254);
+  doc.setLineWidth(0.7);
+  doc.line(x + 11 * s, y + 36 * s, x + 26 * s, y + 27 * s);
+  doc.line(x + 26 * s, y + 27 * s, x + 41 * s, y + 37 * s);
+  doc.line(x + 41 * s, y + 37 * s, x + 53 * s, y + 29 * s);
+
+  // Onda secundária turquesa
+  doc.setDrawColor(45, 212, 191);
+  doc.setLineWidth(0.5);
+  doc.line(x + 15 * s, y + 43 * s, x + 32 * s, y + 36 * s);
+  doc.line(x + 32 * s, y + 36 * s, x + 52 * s, y + 39 * s);
+
+  // Nós luminosos
+  doc.setFillColor(56, 189, 248);
+  doc.circle(x + 18 * s, y + 22 * s, 3.3 * s, 'F');
+  doc.setFillColor(255, 255, 255);
+  doc.circle(x + 33 * s, y + 17 * s, 3.8 * s, 'F');
+  doc.setFillColor(45, 212, 191);
+  doc.circle(x + 46 * s, y + 25 * s, 3.5 * s, 'F');
+  doc.setFillColor(56, 189, 248);
+  doc.circle(x + 29 * s, y + 45 * s, 3.2 * s, 'F');
+}
+
+/**
+ * Gera e inicia o download do Relatório Profissional de Conversas, Rede Neural 3D e Gatilhos em PDF
+ * do Respira, com ícone oficial no cabeçalho, quebra de linha automática e paginação limpa.
+ */
+export function generateAndDownloadChatReportPdf(
+  report: ChatReportData,
+  neuralContext?: PdfNeuralReportContext | null
+): string {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -210,57 +266,68 @@ export function generateAndDownloadChatReportPdf(report: ChatReportData): void {
   };
 
   // =========================================================================
-  // CABEÇALHO EXECUTIVO COM ALTURA DINÂMICA (SEM CORTE DE TEXTO)
+  // CABEÇALHO EXECUTIVO COM ÍCONE OFICIAL DO RESPIRA E ALTURA DINÂMICA
   // =========================================================================
   const emittedAt = new Date(report.generatedAt).toLocaleString('pt-BR');
   const periodText = report.periodLabel || 'Todos os dias registrados';
 
-  const headerInnerWidth = contentWidth - 12;
+  const logoSizeMm = 14;
+  const textStartX = marginX + 6 + logoSizeMm + 4.5;
+  const headerInnerWidth = contentWidth - (logoSizeMm + 16.5);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14.5);
+  doc.setFontSize(14);
   const headerTitleLines = splitParagraphs(
-    'Respira Emocional — Relatório de Acompanhamento',
+    'Respira — Relatório de Acompanhamento Emocional',
     headerInnerWidth
   );
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.2);
+  doc.setFontSize(9.1);
   const headerMetaLines = splitParagraphs(
-    `Usuário(a): ${report.userName}  •  Amigo(a) de Escuta: ${report.friendName}\nPeríodo do Relatório: ${periodText}`,
+    `Usuário(a): ${report.userName}  •  Assistente: ${report.friendName}\nPeríodo do Relatório: ${periodText}`,
     headerInnerWidth
   );
 
-  const headerHeight =
+  const headerHeight = Math.max(
+    logoSizeMm + 12,
     6 +
-    headerTitleLines.length * 6.2 +
-    2 +
-    headerMetaLines.length * 4.8 +
-    5.5 +
-    5;
+      headerTitleLines.length * 6 +
+      2 +
+      headerMetaLines.length * 4.7 +
+      5.5 +
+      5
+  );
 
-  doc.setFillColor(15, 118, 110); // calm-700
+  doc.setFillColor(15, 23, 42); // azul-índigo profundo oficial
   doc.roundedRect(marginX, cursorY, contentWidth, headerHeight, 3, 3, 'F');
+  // Faixa superior ciano-turquesa
+  doc.setFillColor(14, 165, 233);
+  doc.roundedRect(marginX, cursorY, contentWidth, 2.2, 1.5, 1.5, 'F');
+
+  // Ícone vetorial oficial do Respira no cabeçalho
+  drawRespiraPdfLogo(doc, marginX + 5.5, cursorY + (headerHeight - logoSizeMm) / 2 + 0.6, logoSizeMm);
 
   let headerY = cursorY + 10;
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14.5);
+  doc.setFontSize(14);
   for (const line of headerTitleLines) {
-    doc.text(line, marginX + 6, headerY);
-    headerY += 6.2;
+    doc.text(line, textStartX, headerY);
+    headerY += 6;
   }
 
   headerY += 1.2;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.2);
+  doc.setFontSize(9.1);
+  doc.setTextColor(224, 242, 254);
   for (const line of headerMetaLines) {
-    doc.text(line, marginX + 6, headerY);
-    headerY += 4.8;
+    doc.text(line, textStartX, headerY);
+    headerY += 4.7;
   }
 
-  doc.setFontSize(8.3);
-  doc.setTextColor(204, 251, 241);
-  doc.text(`Emitido em: ${emittedAt}`, marginX + 6, headerY + 1);
+  doc.setFontSize(8.2);
+  doc.setTextColor(153, 246, 228);
+  doc.text(`Emitido em: ${emittedAt}`, textStartX, headerY + 1);
 
   cursorY += headerHeight + 6;
 
@@ -319,6 +386,52 @@ export function generateAndDownloadChatReportPdf(report: ChatReportData): void {
     bodyFontStyle: 'normal',
     bodyFontSize: 8.9,
   });
+
+  // =========================================================================
+  // RESUMO EXECUTIVO DA REDE NEURAL 3D, ROTINAS, LOCAIS & CRUZAMENTO COM A BIA
+  // =========================================================================
+  if (neuralContext) {
+    const neuralLines: string[] = [
+      `Rede Neural 3D: ${neuralContext.totalNodes} nó(s) e ${neuralContext.totalEdges} conexão(ões) mapeada(s).`,
+    ];
+    if (typeof neuralContext.confirmedRoutinesCount === 'number') {
+      neuralLines.push(
+        `Rotinas/hábitos confirmados: ${neuralContext.confirmedRoutinesCount} registro(s).`
+      );
+    }
+    if (typeof neuralContext.anxietyScore === 'number' && neuralContext.anxietyLevel) {
+      neuralLines.push(
+        `Índice atual de ansiedade/tensão: ${neuralContext.anxietyScore}/100 (nível ${neuralContext.anxietyLevel}).`
+      );
+    }
+    if (neuralContext.topLocations && neuralContext.topLocations.length > 0) {
+      neuralLines.push(
+        `Locais de check-in registrados: ${neuralContext.topLocations.slice(0, 5).join(', ')}.`
+      );
+    }
+    if (neuralContext.biaCrossHighlights && neuralContext.biaCrossHighlights.length > 0) {
+      neuralLines.push(
+        `Cruzamentos com conversas da Bia: ${neuralContext.biaCrossHighlights
+          .slice(0, 3)
+          .join(' | ')}.`
+      );
+    }
+    if (neuralContext.preventiveInsight) {
+      neuralLines.push(`Insight preventivo: ${neuralContext.preventiveInsight}`);
+    }
+
+    drawCardBox({
+      title: 'Rede Neural 3D, Locais, Rotinas & Cruzamento com a Bia',
+      body: neuralLines.join('\n'),
+      fillColor: [240, 249, 255],
+      borderColor: [125, 211, 252],
+      accentColor: [14, 165, 233],
+      titleColor: [3, 105, 161],
+      bodyColor: [15, 23, 42],
+      bodyFontStyle: 'normal',
+      bodyFontSize: 8.8,
+    });
+  }
 
   // =========================================================================
   // SEÇÃO 1: HISTÓRICO CRONOLÓGICO E OBSERVAÇÕES DIÁRIAS
@@ -497,5 +610,7 @@ export function generateAndDownloadChatReportPdf(report: ChatReportData): void {
   }
 
   const fileDate = report.generatedAt.slice(0, 10);
-  doc.save(`relatorio-respira-${fileDate}.pdf`);
+  const fileName = `relatorio-respira-${fileDate}.pdf`;
+  doc.save(fileName);
+  return fileName;
 }

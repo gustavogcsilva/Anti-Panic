@@ -66,6 +66,7 @@ import {
   buildNativeMapUrl,
   NATIVE_MAPS_LIMITATION_NOTICE,
 } from '../../utils/nativeMaps';
+import { computeAnxietyIndex } from '../../utils/anxietyIndex';
 import { TimelineReviewPanel } from './TimelineReviewPanel';
 
 export interface NeuralNetwork3DProps {
@@ -279,7 +280,7 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
         </div>
       )}
 
-      {/* Localização associada ao nó (quando presente) */}
+      {/* Localização exata associada ao nó (quando presente) */}
       {nodeLocation && (
         <div
           data-testid="neural-node-location"
@@ -288,7 +289,7 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
               <MapPin className="h-3.5 w-3.5 shrink-0" />
-              Localização Registrada
+              Local Exato do Check-in
             </span>
             {nodeLocation.confirmedBy && (
               <span className="rounded-full bg-emerald-950/80 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
@@ -303,12 +304,20 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
           </p>
           {nodeLocation.addressLabel && (
             <p className="mt-0.5 break-words text-[11px] text-slate-300">
-              {nodeLocation.addressLabel}
+              Endereço / Bairro: {nodeLocation.addressLabel}
             </p>
           )}
-          {nodeLocation.approxCoords && (
-            <p className="mt-1 text-[11px] text-slate-400">
-              Ref. aproximada: {nodeLocation.approxCoords}
+          <p className="mt-0.5 text-[11px] text-cyan-200/90">
+            Horário do check-in: {formatNodeDateTime(node.createdAt)}
+          </p>
+          {(nodeLocation.approxCoords ||
+            (typeof nodeLocation.latitude === 'number' &&
+              typeof nodeLocation.longitude === 'number')) && (
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              Coordenadas:{' '}
+              {nodeLocation.approxCoords
+                ? nodeLocation.approxCoords
+                : `${(nodeLocation.latitude ?? 0).toFixed(5)}, ${(nodeLocation.longitude ?? 0).toFixed(5)}`}
               {typeof nodeLocation.distanceMeters === 'number'
                 ? ` • ${nodeLocation.distanceMeters}m do ponto`
                 : ''}
@@ -334,6 +343,74 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
           )}
         </div>
       )}
+
+      {/* Cruzamento com Conversas da Bia */}
+      {(() => {
+        const nodeTs = new Date(node.createdAt).getTime();
+        const locKeyword = nodeLocation?.name?.toLowerCase() ?? '';
+        const relatedBiaNodes = allNodes
+          .filter((other) => {
+            if (other.id === node.id) return false;
+            const otherMeta = (other.metadata ?? {}) as Record<string, unknown>;
+            const isBiaConversation =
+              otherMeta.source === 'agent_conversation' ||
+              otherMeta.source === 'chat_session' ||
+              otherMeta.source === 'whatsapp_reply';
+            const otherTs = new Date(other.createdAt).getTime();
+            const within24h =
+              !Number.isNaN(nodeTs) &&
+              !Number.isNaN(otherTs) &&
+              Math.abs(otherTs - nodeTs) <= 24 * 60 * 60 * 1000;
+            const mentionsLocation =
+              Boolean(locKeyword) &&
+              (other.label.toLowerCase().includes(locKeyword) ||
+                (other.description ?? '').toLowerCase().includes(locKeyword));
+
+            return (isBiaConversation && (within24h || mentionsLocation)) || mentionsLocation;
+          })
+          .slice(0, 3);
+
+        return (
+          <div
+            data-testid="bia-cross-reference-box"
+            className="rounded-xl border border-indigo-400/35 bg-indigo-950/35 p-3"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-200">
+              <MessageCircleHeart className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+              Cruzamento com Conversas da Bia
+            </div>
+            {relatedBiaNodes.length > 0 ? (
+              <ul className="mt-2 space-y-1.5">
+                {relatedBiaNodes.map((biaNode) => (
+                  <li key={biaNode.id}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectRelated(biaNode)}
+                      className="block w-full rounded-lg border border-indigo-400/25 bg-[#091730]/85 px-2.5 py-2 text-left transition hover:border-cyan-400/60"
+                    >
+                      <p className="truncate text-[11px] font-bold text-white">
+                        {toSafeDisplayText(biaNode.label)}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-[10px] text-slate-300">
+                        {toMinimalDisplayDescription(biaNode.description, 12)}
+                      </p>
+                      <p className="mt-0.5 text-[10px] font-semibold text-cyan-300">
+                        {formatNodeDateTime(biaNode.createdAt)}
+                      </p>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                {nodeLocation
+                  ? `Ainda sem conversa direta com a Bia ligada a "${nodeLocation.name}". Ao conversar com a Bia sobre este local ou sentimento, o cruzamento aparecerá aqui automaticamente.`
+                  : 'Converse com a Bia sobre este momento para cruzar padrões emocionais com seus locais e rotinas.'}
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Insight Preditivo / Prático */}
       <div className="rounded-xl border border-cyan-500/35 bg-cyan-950/35 p-3">
@@ -611,6 +688,20 @@ export function NeuralNetwork3D({
   const allNodes = graphData?.nodes ?? [];
   const allEdges = graphData?.edges ?? [];
   const predictiveMetrics = graphData?.meta?.predictiveMetrics;
+
+  // Avalia índice de ansiedade recente nos nós da Rede Neural e aciona popup preventivo em índice alto
+  const anxietyAssessment = useMemo(
+    () => computeAnxietyIndex({ nodes: allNodes }),
+    [allNodes]
+  );
+
+  useEffect(() => {
+    if (anxietyAssessment.shouldTriggerPopup && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('respira:anxiety-alert', { detail: anxietyAssessment })
+      );
+    }
+  }, [anxietyAssessment]);
 
   const periodFilteredNodes = useMemo(
     () => filterNodesByPeriod(allNodes, timelinePeriod),
