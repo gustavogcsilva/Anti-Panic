@@ -256,4 +256,21 @@ export class NeuralController {
       next(error);
     }
   }
+
+  public async getScheduledCheckins(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const checkins = await this.neuralService.getScheduledCheckins(req.user.id);
+      res.status(200).json({ checkins });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

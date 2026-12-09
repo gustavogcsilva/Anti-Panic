@@ -29,6 +29,7 @@ model User {
   chatMessages      ChatMessage[]
   neuralNodes       NeuralNode[]
   neuralEdges       NeuralEdge[]
+  scheduledCheckins ScheduledCheckin[]
 
   @@index([resetToken])
   @@map("users")
@@ -177,4 +178,38 @@ model NeuralEdge {
   @@unique([userId, sourceNodeId, targetNodeId, relationType])
   @@index([userId, createdAt])
   @@map("neural_edges")
+}
+
+enum ScheduledCheckinKind {
+  POST_ARRIVAL_HOME
+  ADAPTIVE_FOLLOWUP
+}
+
+enum ScheduledCheckinStatus {
+  PENDING
+  SENT
+  CANCELLED
+  FAILED
+}
+
+model ScheduledCheckin {
+  id           String                 @id @default(uuid()) @db.Uuid
+  userId       String                 @map("user_id") @db.Uuid
+  kind         ScheduledCheckinKind
+  status       ScheduledCheckinStatus @default(PENDING)
+  scheduledFor DateTime               @map("scheduled_for")
+  sentAt       DateTime?              @map("sent_at")
+  delayMinutes Int                    @map("delay_minutes")
+  intensity    Int?
+  messageText  String                 @map("message_text") @db.VarChar(500)
+  contextLabel String?                @map("context_label") @db.VarChar(160)
+  metadata     Json                   @default("{}")
+  createdAt    DateTime               @default(now()) @map("created_at")
+  updatedAt    DateTime               @updatedAt @map("updated_at")
+
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, scheduledFor])
+  @@index([userId, createdAt])
+  @@map("scheduled_checkins")
 }

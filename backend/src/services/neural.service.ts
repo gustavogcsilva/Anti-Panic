@@ -1978,6 +1978,25 @@ export class NeuralService {
 
         createdNodes.push(arrivalNode);
 
+        // Persiste o agendamento pós-chegada no PostgreSQL/Neon para sobreviver a reinicializações na nuvem
+        await tx.scheduledCheckin.create({
+          data: {
+            userId,
+            kind: 'POST_ARRIVAL_HOME',
+            status: 'PENDING',
+            scheduledFor: new Date(homeTransition.whatsappCheckin.scheduledFor),
+            delayMinutes: homeTransition.whatsappCheckin.delayMinutes,
+            intensity: 6,
+            messageText: homeTransition.whatsappCheckin.messageText.slice(0, 500),
+            contextLabel: homeTransition.externalOriginLabel?.slice(0, 160) ?? null,
+            metadata: {
+              mode: homeTransition.whatsappCheckin.mode,
+              nodeId: arrivalNode.id,
+              locationId: homeLoc.id,
+            } as Prisma.InputJsonValue,
+          },
+        });
+
         if (lastAnchorNodeId && lastAnchorNodeId !== arrivalNode.id) {
           const edge = await tx.neuralEdge.upsert({
             where: {
@@ -2142,6 +2161,26 @@ export class NeuralService {
       contextLabel: focusedNode.label,
     });
 
+    // Persiste o follow-up adaptativo (2h ou 3h) no PostgreSQL/Neon
+    await this.prisma.scheduledCheckin.create({
+      data: {
+        userId,
+        kind: 'ADAPTIVE_FOLLOWUP',
+        status: 'PENDING',
+        scheduledFor: new Date(scheduledFollowUp.scheduledFor),
+        delayMinutes: scheduledFollowUp.delayHours * 60,
+        intensity: maxIntensity,
+        messageText: scheduledFollowUp.messageText.slice(0, 500),
+        contextLabel: focusedNode.label.slice(0, 160),
+        metadata: {
+          mode: scheduledFollowUp.mode,
+          intensityBucket: scheduledFollowUp.intensityBucket,
+          focusedNodeId: focusedNode.id,
+          deepLink,
+        } as Prisma.InputJsonValue,
+      },
+    });
+
     return {
       ...result,
       focusedNodeId: focusedNode.id,
@@ -2154,14 +2193,14 @@ export class NeuralService {
   }
 
   /**
-   * Agenda follow-up proativo adaptativo pós-desabafo/crise:
+   * Agenda follow-up proativo adaptativo pós-desabafo/crise e persiste no PostgreSQL/Neon:
    * - Intensidade alta (7 a 10): 2 horas
    * - Intensidade leve/moderada (1 a 6): 3 horas
    */
   public async scheduleFollowUpAfterEvent(
     userId: string,
     input: ScheduleFollowUpInput
-  ): Promise<AdaptiveFollowUpResult> {
+  ): Promise<AdaptiveFollowUpResult & { scheduledCheckinId: string }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: { profile: true, preferences: true },
@@ -2178,7 +2217,7 @@ export class NeuralService {
         ? new Date(input.referenceTime)
         : new Date();
 
-    return whatsappService.scheduleAdaptiveFollowUp({
+    const scheduled = await whatsappService.scheduleAdaptiveFollowUp({
       userFirstName: firstName,
       friendName,
       whatsappPhone: user.profile?.whatsappPhone ?? null,
@@ -2186,6 +2225,117 @@ export class NeuralService {
       contextLabel: input.contextLabel ?? null,
       referenceTime,
     });
+
+    const persisted = await this.prisma.scheduledCheckin.create({
+      data: {
+        userId,
+        kind: 'ADAPTIVE_FOLLOWUP',
+        status: 'PENDING',
+        scheduledFor: new Date(scheduled.scheduledFor),
+        delayMinutes: scheduled.delayHours * 60,
+        intensity: input.intensity,
+        messageText: scheduled.messageText.slice(0, 500),
+        contextLabel: input.contextLabel ? sanitizePlainText(input.contextLabel, 160) : null,
+        metadata: {
+          mode: scheduled.mode,
+          intensityBucket: scheduled.intensityBucket,
+        } as Prisma.InputJsonValue,
+      },
+    });
+
+    return {
+      ...scheduled,
+      scheduledCheckinId: persisted.id,
+    };
+  }
+
+  public async getScheduledCheckins(userId: string) {
+    return this.prisma.scheduledCheckin.findMany({
+      where: { userId },
+      orderBy: { scheduledFor: 'desc' },
+      take: 30,
+    });
+  }
+
+  /**
+   * Worker resiliente para ambiente em nuvem (Render + Neon):
+   * Lê todos os agendamentos PENDING cujo scheduledFor <= agora e processa o envio,
+   * garantindo continuidade mesmo após reinicializações ou cold starts do servidor.
+   */
+  public async processDueScheduledCheckins(referenceDate = new Date()): Promise<{
+    processedCount: number;
+    sentIds: string[];
+  }> {
+    const dueItems = await this.prisma.scheduledCheckin.findMany({
+      where: {
+        status: 'PENDING',
+        scheduledFor: { lte: referenceDate },
+      },
+      orderBy: { scheduledFor: 'asc' },
+      take: 50,
+    });
+
+    const sentIds: string[] = [];
+
+    for (const item of dueItems) {
+      let deliveryMode = 'PERSISTED_SIMULATOR';
+      let nextStatus: 'SENT' | 'FAILED' = 'SENT';
+
+      if (env.WHATSAPP_API_URL.trim() && env.WHATSAPP_API_TOKEN.trim()) {
+        try {
+          const profile = await this.prisma.userProfile.findUnique({
+            where: { userId: item.userId },
+            select: { whatsappPhone: true },
+          });
+          if (profile?.whatsappPhone) {
+            const response = await fetch(env.WHATSAPP_API_URL.trim(), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${env.WHATSAPP_API_TOKEN.trim()}`,
+              },
+              body: JSON.stringify({
+                to: profile.whatsappPhone,
+                message: item.messageText,
+                kind: item.kind,
+              }),
+            });
+            deliveryMode = response.ok ? 'WEBHOOK_DISPATCHED' : 'WEBHOOK_HTTP_ERROR';
+            if (!response.ok) nextStatus = 'FAILED';
+          }
+        } catch {
+          deliveryMode = 'WEBHOOK_NETWORK_ERROR';
+          nextStatus = 'FAILED';
+        }
+      }
+
+      const prevMeta =
+        item.metadata && typeof item.metadata === 'object'
+          ? (item.metadata as Record<string, unknown>)
+          : {};
+
+      await this.prisma.scheduledCheckin.update({
+        where: { id: item.id },
+        data: {
+          status: nextStatus,
+          sentAt: nextStatus === 'SENT' ? referenceDate : null,
+          metadata: {
+            ...prevMeta,
+            deliveryMode,
+            processedAt: referenceDate.toISOString(),
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      if (nextStatus === 'SENT') {
+        sentIds.push(item.id);
+      }
+    }
+
+    return {
+      processedCount: dueItems.length,
+      sentIds,
+    };
   }
 
   /**

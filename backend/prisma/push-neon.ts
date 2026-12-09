@@ -245,6 +245,51 @@ BEGIN
             FOREIGN KEY ("target_node_id") REFERENCES "neural_nodes"("id") ON DELETE CASCADE ON UPDATE CASCADE;
     END IF;
 END $$;
+
+-- Persistência de Agendamentos Proativos na Nuvem (2h/3h e Pós-Retorno)
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'ScheduledCheckinKind') THEN
+        CREATE TYPE "ScheduledCheckinKind" AS ENUM ('POST_ARRIVAL_HOME', 'ADAPTIVE_FOLLOWUP');
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'ScheduledCheckinStatus') THEN
+        CREATE TYPE "ScheduledCheckinStatus" AS ENUM ('PENDING', 'SENT', 'CANCELLED', 'FAILED');
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS "scheduled_checkins" (
+    "id" UUID NOT NULL,
+    "user_id" UUID NOT NULL,
+    "kind" "ScheduledCheckinKind" NOT NULL,
+    "status" "ScheduledCheckinStatus" NOT NULL DEFAULT 'PENDING',
+    "scheduled_for" TIMESTAMP(3) NOT NULL,
+    "sent_at" TIMESTAMP(3),
+    "delay_minutes" INTEGER NOT NULL,
+    "intensity" INTEGER,
+    "message_text" VARCHAR(500) NOT NULL,
+    "context_label" VARCHAR(160),
+    "metadata" JSONB NOT NULL DEFAULT '{}'::jsonb,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "scheduled_checkins_pkey" PRIMARY KEY ("id")
+);
+
+CREATE INDEX IF NOT EXISTS "scheduled_checkins_status_scheduled_for_idx"
+    ON "scheduled_checkins"("status", "scheduled_for");
+CREATE INDEX IF NOT EXISTS "scheduled_checkins_user_id_created_at_idx"
+    ON "scheduled_checkins"("user_id", "created_at");
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'scheduled_checkins_user_id_fkey'
+    ) THEN
+        ALTER TABLE "scheduled_checkins"
+            ADD CONSTRAINT "scheduled_checkins_user_id_fkey"
+            FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+END $$;
 `;
 
 async function main() {

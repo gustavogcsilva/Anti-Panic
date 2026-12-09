@@ -24,6 +24,10 @@
       "model": "PanicLog",
       "namespace": "public"
     },
+    "scheduled_checkins": {
+      "model": "ScheduledCheckin",
+      "namespace": "public"
+    },
     "user_preferences": {
       "model": "UserPreferences",
       "namespace": "public"
@@ -758,6 +762,188 @@
               "table": "panic_logs"
             }
           },
+          "ScheduledCheckin": {
+            "fields": {
+              "contextLabel": {
+                "nullable": true,
+                "type": {
+                  "codecId": "sql/varchar@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "length": 160
+                  }
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamp-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "delayMinutes": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "intensity": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "kind": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/enum@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "typeName": "ScheduledCheckinKind"
+                  }
+                }
+              },
+              "messageText": {
+                "nullable": false,
+                "type": {
+                  "codecId": "sql/varchar@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "length": 500
+                  }
+                }
+              },
+              "metadata": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/jsonb@1",
+                  "kind": "scalar"
+                }
+              },
+              "scheduledFor": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamp-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "sentAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamp-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "status": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/enum@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "typeName": "ScheduledCheckinStatus"
+                  }
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamp-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "userId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "user": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "userId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "User",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "contextLabel": {
+                  "column": "context_label"
+                },
+                "createdAt": {
+                  "column": "created_at"
+                },
+                "delayMinutes": {
+                  "column": "delay_minutes"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "intensity": {
+                  "column": "intensity"
+                },
+                "kind": {
+                  "column": "kind"
+                },
+                "messageText": {
+                  "column": "message_text"
+                },
+                "metadata": {
+                  "column": "metadata"
+                },
+                "scheduledFor": {
+                  "column": "scheduled_for"
+                },
+                "sentAt": {
+                  "column": "sent_at"
+                },
+                "status": {
+                  "column": "status"
+                },
+                "updatedAt": {
+                  "column": "updated_at"
+                },
+                "userId": {
+                  "column": "user_id"
+                }
+              },
+              "namespaceId": "public",
+              "table": "scheduled_checkins"
+            }
+          },
           "User": {
             "fields": {
               "atualizadoEm": {
@@ -947,6 +1133,21 @@
                 },
                 "to": {
                   "model": "UserProfile",
+                  "namespace": "public"
+                }
+              },
+              "scheduledCheckins": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "userId"
+                  ]
+                },
+                "to": {
+                  "model": "ScheduledCheckin",
                   "namespace": "public"
                 }
               }
@@ -1359,6 +1560,24 @@
                 "CORRELATED_WITH"
               ],
               "typeName": "NeuralRelationType"
+            },
+            "ScheduledCheckinKind": {
+              "kind": "postgres-enum",
+              "members": [
+                "POST_ARRIVAL_HOME",
+                "ADAPTIVE_FOLLOWUP"
+              ],
+              "typeName": "ScheduledCheckinKind"
+            },
+            "ScheduledCheckinStatus": {
+              "kind": "postgres-enum",
+              "members": [
+                "PENDING",
+                "SENT",
+                "CANCELLED",
+                "FAILED"
+              ],
+              "typeName": "ScheduledCheckinStatus"
             }
           },
           "table": {
@@ -1982,6 +2201,170 @@
               },
               "uniques": []
             },
+            "scheduled_checkins": {
+              "columns": {
+                "context_label": {
+                  "codecId": "sql/varchar@1",
+                  "dataType": "pg/varchar",
+                  "nullable": true,
+                  "typeParams": {
+                    "length": 160
+                  }
+                },
+                "created_at": {
+                  "codecId": "pg/timestamp-date@1",
+                  "dataType": "pg/timestamp",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "delay_minutes": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "intensity": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": true
+                },
+                "kind": {
+                  "codecId": "pg/enum@1",
+                  "dataType": "pg/enum",
+                  "nullable": false,
+                  "typeParams": {
+                    "typeName": "ScheduledCheckinKind"
+                  },
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "ScheduledCheckinKind",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "message_text": {
+                  "codecId": "sql/varchar@1",
+                  "dataType": "pg/varchar",
+                  "nullable": false,
+                  "typeParams": {
+                    "length": 500
+                  }
+                },
+                "metadata": {
+                  "codecId": "pg/jsonb@1",
+                  "dataType": "pg/jsonb",
+                  "default": {
+                    "kind": "literal",
+                    "value": {}
+                  },
+                  "nullable": false
+                },
+                "scheduled_for": {
+                  "codecId": "pg/timestamp-date@1",
+                  "dataType": "pg/timestamp",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "sent_at": {
+                  "codecId": "pg/timestamp-date@1",
+                  "dataType": "pg/timestamp",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "status": {
+                  "codecId": "pg/enum@1",
+                  "dataType": "pg/enum",
+                  "default": {
+                    "kind": "literal",
+                    "value": "PENDING"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "typeName": "ScheduledCheckinStatus"
+                  },
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "ScheduledCheckinStatus",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "updated_at": {
+                  "codecId": "pg/timestamp-date@1",
+                  "dataType": "pg/timestamp",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "user_id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "scheduled_checkins_user_id_created_at_idx"
+                  },
+                  "onDelete": "cascade",
+                  "onUpdate": "cascade",
+                  "source": {
+                    "columns": [
+                      "user_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "scheduled_checkins"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "users"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "status",
+                    "scheduled_for"
+                  ],
+                  "name": "scheduled_checkins_status_scheduled_for_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "user_id",
+                    "created_at"
+                  ],
+                  "name": "scheduled_checkins_user_id_created_at_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
             "user_preferences": {
               "columns": {
                 "artistas_preferidos": {
@@ -2404,6 +2787,22 @@
                 "RESOLVED_WITH",
                 "CORRELATED_WITH"
               ]
+            },
+            "ScheduledCheckinKind": {
+              "kind": "valueSet",
+              "values": [
+                "POST_ARRIVAL_HOME",
+                "ADAPTIVE_FOLLOWUP"
+              ]
+            },
+            "ScheduledCheckinStatus": {
+              "kind": "valueSet",
+              "values": [
+                "PENDING",
+                "SENT",
+                "CANCELLED",
+                "FAILED"
+              ]
             }
           }
         },
@@ -2411,10 +2810,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "6693eb54f0f6dbe62867faacf52421bbc3b61e1a93703623c472f24670f50646"
+    "storageHash": "406dc8ac09f058479738d35163b14228b956090b8421d554fe3fd249779511e7"
   },
   "execution": {
-    "executionHash": "14354c239995e50cb14ce6b2055a22e529635966a1f7483b77edeed67f1896b3",
+    "executionHash": "e34684b4f89f27d02ec907f48a1cb42c364ea62ffd7057fff6bf88e2d10bec57",
     "mutations": {
       "defaults": [
         {
@@ -2595,6 +2994,52 @@
           "ref": {
             "entry": "panic_logs",
             "field": "triggered_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "scheduled_checkins",
+            "field": "created_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "scheduled_checkins",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "scheduled_checkins",
+            "field": "updated_at",
             "namespace": "public"
           }
         },

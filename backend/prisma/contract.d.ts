@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'6693eb54f0f6dbe62867faacf52421bbc3b61e1a93703623c472f24670f50646'>;
+  StorageHashBase<'406dc8ac09f058479738d35163b14228b956090b8421d554fe3fd249779511e7'>;
 export type ExecutionHash =
-  ExecutionHashBase<'14354c239995e50cb14ce6b2055a22e529635966a1f7483b77edeed67f1896b3'>;
+  ExecutionHashBase<'e34684b4f89f27d02ec907f48a1cb42c364ea62ffd7057fff6bf88e2d10bec57'>;
 export type ProfileHash =
   ProfileHashBase<'acce1918cc027c4643d54a338c3244818bcb05a68c5bf3bee655dc1ed12e8310'>;
 
@@ -285,6 +285,16 @@ type FieldTypeOverrides = {
           readonly input: 'HABIT' | 'TRIGGER' | 'CRISIS' | 'SOLUTION' | 'MOOD_CHECK';
         };
       };
+      readonly ScheduledCheckin: {
+        readonly kind: {
+          readonly output: 'POST_ARRIVAL_HOME' | 'ADAPTIVE_FOLLOWUP';
+          readonly input: 'POST_ARRIVAL_HOME' | 'ADAPTIVE_FOLLOWUP';
+        };
+        readonly status: {
+          readonly output: 'PENDING' | 'SENT' | 'CANCELLED' | 'FAILED';
+          readonly input: 'PENDING' | 'SENT' | 'CANCELLED' | 'FAILED';
+        };
+      };
     };
   };
 };
@@ -316,6 +326,16 @@ type ColumnTypeOverrides = {
       readonly type: {
         readonly output: 'HABIT' | 'TRIGGER' | 'CRISIS' | 'SOLUTION' | 'MOOD_CHECK';
         readonly input: 'HABIT' | 'TRIGGER' | 'CRISIS' | 'SOLUTION' | 'MOOD_CHECK';
+      };
+    };
+    readonly scheduled_checkins: {
+      readonly kind: {
+        readonly output: 'POST_ARRIVAL_HOME' | 'ADAPTIVE_FOLLOWUP';
+        readonly input: 'POST_ARRIVAL_HOME' | 'ADAPTIVE_FOLLOWUP';
+      };
+      readonly status: {
+        readonly output: 'PENDING' | 'SENT' | 'CANCELLED' | 'FAILED';
+        readonly input: 'PENDING' | 'SENT' | 'CANCELLED' | 'FAILED';
       };
     };
   };
@@ -405,6 +425,23 @@ export namespace Models {
     user: public_User;
     readonly [RelationKeys]?: 'user';
   };
+  export type public_ScheduledCheckin = {
+    contextLabel: FieldOutputTypes['public']['ScheduledCheckin']['contextLabel'];
+    createdAt: FieldOutputTypes['public']['ScheduledCheckin']['createdAt'];
+    delayMinutes: FieldOutputTypes['public']['ScheduledCheckin']['delayMinutes'];
+    id: FieldOutputTypes['public']['ScheduledCheckin']['id'];
+    intensity: FieldOutputTypes['public']['ScheduledCheckin']['intensity'];
+    kind: FieldOutputTypes['public']['ScheduledCheckin']['kind'];
+    messageText: FieldOutputTypes['public']['ScheduledCheckin']['messageText'];
+    metadata: FieldOutputTypes['public']['ScheduledCheckin']['metadata'];
+    scheduledFor: FieldOutputTypes['public']['ScheduledCheckin']['scheduledFor'];
+    sentAt: FieldOutputTypes['public']['ScheduledCheckin']['sentAt'];
+    status: FieldOutputTypes['public']['ScheduledCheckin']['status'];
+    updatedAt: FieldOutputTypes['public']['ScheduledCheckin']['updatedAt'];
+    userId: FieldOutputTypes['public']['ScheduledCheckin']['userId'];
+    user: public_User;
+    readonly [RelationKeys]?: 'user';
+  };
   export type public_User = {
     atualizadoEm: FieldOutputTypes['public']['User']['atualizadoEm'];
     criadoEm: FieldOutputTypes['public']['User']['criadoEm'];
@@ -422,6 +459,7 @@ export namespace Models {
     panicLogs: public_PanicLog[];
     preferences: public_UserPreferences | null;
     profile: public_UserProfile | null;
+    scheduledCheckins: public_ScheduledCheckin[];
     readonly [RelationKeys]?:
       | 'chatMessages'
       | 'chatSessions'
@@ -429,7 +467,8 @@ export namespace Models {
       | 'neuralNodes'
       | 'panicLogs'
       | 'preferences'
-      | 'profile';
+      | 'profile'
+      | 'scheduledCheckins';
   };
   export type public_UserPreferences = {
     artistasPreferidos: FieldOutputTypes['public']['UserPreferences']['artistasPreferidos'];
@@ -473,6 +512,7 @@ export declare const models: {
     NeuralEdge: Models.public_NeuralEdge;
     NeuralNode: Models.public_NeuralNode;
     PanicLog: Models.public_PanicLog;
+    ScheduledCheckin: Models.public_ScheduledCheckin;
     User: Models.public_User;
     UserPreferences: Models.public_UserPreferences;
     UserProfile: Models.public_UserProfile;
@@ -993,6 +1033,133 @@ type ContractBase = Omit<
                 },
               ];
             };
+            readonly scheduled_checkins: {
+              columns: {
+                readonly context_label: {
+                  readonly dataType: 'pg/varchar';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly length: 160 };
+                  readonly many: false;
+                };
+                readonly created_at: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly delay_minutes: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly intensity: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly kind: {
+                  readonly dataType: 'pg/enum';
+                  readonly codecId: 'pg/enum@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly typeName: 'ScheduledCheckinKind' };
+                  readonly many: false;
+                };
+                readonly message_text: {
+                  readonly dataType: 'pg/varchar';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly length: 500 };
+                  readonly many: false;
+                };
+                readonly metadata: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/jsonb@1', {}>;
+                  };
+                  readonly many: false;
+                };
+                readonly scheduled_for: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly sent_at: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/enum';
+                  readonly codecId: 'pg/enum@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/enum@1', 'PENDING'>;
+                  };
+                  readonly typeParams: { readonly typeName: 'ScheduledCheckinStatus' };
+                  readonly many: false;
+                };
+                readonly updated_at: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly user_id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'scheduled_checkins_status_scheduled_for_idx';
+                  readonly columns: readonly ['status', 'scheduled_for'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'scheduled_checkins_user_id_created_at_idx';
+                  readonly columns: readonly ['user_id', 'created_at'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'scheduled_checkins';
+                    readonly columns: readonly ['user_id'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'users';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly user_preferences: {
               columns: {
                 readonly artistas_preferidos: {
@@ -1355,6 +1522,14 @@ type ContractBase = Omit<
                 'CORRELATED_WITH',
               ];
             };
+            readonly ScheduledCheckinKind: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['POST_ARRIVAL_HOME', 'ADAPTIVE_FOLLOWUP'];
+            };
+            readonly ScheduledCheckinStatus: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['PENDING', 'SENT', 'CANCELLED', 'FAILED'];
+            };
           };
         };
       };
@@ -1383,6 +1558,10 @@ type ContractBase = Omit<
       readonly model: 'NeuralNode';
     };
     readonly panic_logs: { readonly namespace: 'public' & NamespaceId; readonly model: 'PanicLog' };
+    readonly scheduled_checkins: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'ScheduledCheckin';
+    };
     readonly user_preferences: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'UserPreferences';
@@ -1858,6 +2037,124 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly ScheduledCheckin: {
+            readonly fields: {
+              readonly contextLabel: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly typeParams: { readonly length: 160 };
+                };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly delayMinutes: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly intensity: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly kind: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/enum@1';
+                  readonly typeParams: { readonly typeName: 'ScheduledCheckinKind' };
+                };
+              };
+              readonly messageText: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly typeParams: { readonly length: 500 };
+                };
+              };
+              readonly metadata: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly scheduledFor: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly sentAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly status: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/enum@1';
+                  readonly typeParams: { readonly typeName: 'ScheduledCheckinStatus' };
+                };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly userId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly user: {
+                readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'User' };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['userId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'scheduled_checkins';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly contextLabel: { readonly column: 'context_label' };
+                readonly createdAt: { readonly column: 'created_at' };
+                readonly delayMinutes: { readonly column: 'delay_minutes' };
+                readonly id: { readonly column: 'id' };
+                readonly intensity: { readonly column: 'intensity' };
+                readonly kind: { readonly column: 'kind' };
+                readonly messageText: { readonly column: 'message_text' };
+                readonly metadata: { readonly column: 'metadata' };
+                readonly scheduledFor: { readonly column: 'scheduled_for' };
+                readonly sentAt: { readonly column: 'sent_at' };
+                readonly status: { readonly column: 'status' };
+                readonly updatedAt: { readonly column: 'updated_at' };
+                readonly userId: { readonly column: 'user_id' };
+              };
+            };
+          };
           readonly User: {
             readonly fields: {
               readonly atualizadoEm: {
@@ -1996,6 +2293,17 @@ type ContractBase = Omit<
                 };
                 readonly cardinality: '1:1';
                 readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['userId'];
+                };
+              };
+              readonly scheduledCheckins: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'ScheduledCheckin';
+                };
+                readonly cardinality: '1:N';
                 readonly on: {
                   readonly localFields: readonly ['id'];
                   readonly targetFields: readonly ['userId'];
@@ -2403,6 +2711,43 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'panic_logs';
             readonly field: 'triggered_at';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'scheduled_checkins';
+            readonly field: 'created_at';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'scheduled_checkins';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'scheduled_checkins';
+            readonly field: 'updated_at';
             readonly namespace: 'public';
           };
         },

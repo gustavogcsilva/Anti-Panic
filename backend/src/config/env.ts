@@ -7,7 +7,8 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
 const envSchema = z.object({
-  PORT: z.coerce.number().default(3333),
+  PORT: z.coerce.number().default(3000),
+  HOST: z.string().default('0.0.0.0'),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL é obrigatória'),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET deve ter pelo menos 16 caracteres'),
@@ -22,6 +23,9 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().optional().default(''),
   GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
   DAILY_CHAT_TOKEN_LIMIT: z.coerce.number().int().min(500).default(12000),
+  WHATSAPP_API_URL: z.string().optional().default(''),
+  WHATSAPP_API_TOKEN: z.string().optional().default(''),
+  FOLLOWUP_WORKER_INTERVAL_MS: z.coerce.number().int().min(10000).default(60000),
 });
 
 const parsed = envSchema.safeParse(process.env);

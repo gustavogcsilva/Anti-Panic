@@ -77,6 +77,21 @@ function createInMemoryPrisma() {
   const profiles = new Map<string, InMemoryProfile>();
   const nodes: InMemoryNode[] = [];
   const edges: InMemoryEdge[] = [];
+  const scheduledCheckins: Array<{
+    id: string;
+    userId: string;
+    kind: 'POST_ARRIVAL_HOME' | 'ADAPTIVE_FOLLOWUP';
+    status: 'PENDING' | 'SENT' | 'CANCELLED' | 'FAILED';
+    scheduledFor: Date;
+    sentAt: Date | null;
+    delayMinutes: number;
+    intensity: number | null;
+    messageText: string;
+    contextLabel: string | null;
+    metadata: Record<string, unknown>;
+    createdAt: Date;
+    updatedAt: Date;
+  }> = [];
   let clockOffsetMs = 0;
 
   const nextDate = () => {
@@ -247,6 +262,54 @@ function createInMemoryPrisma() {
           filtered = filtered.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
         }
         return filtered;
+      },
+    },
+    scheduledCheckin: {
+      create: async ({ data }: any) => {
+        const now = nextDate();
+        const created = {
+          id: crypto.randomUUID(),
+          userId: data.userId,
+          kind: data.kind,
+          status: data.status ?? 'PENDING',
+          scheduledFor: new Date(data.scheduledFor),
+          sentAt: data.sentAt ? new Date(data.sentAt) : null,
+          delayMinutes: data.delayMinutes,
+          intensity: data.intensity ?? null,
+          messageText: data.messageText,
+          contextLabel: data.contextLabel ?? null,
+          metadata: (data.metadata ?? {}) as Record<string, unknown>,
+          createdAt: now,
+          updatedAt: now,
+        };
+        scheduledCheckins.push(created);
+        return created;
+      },
+      findMany: async ({ where, orderBy, take }: any) => {
+        let filtered = scheduledCheckins.filter((item) => {
+          if (where?.userId && item.userId !== where.userId) return false;
+          if (where?.status && item.status !== where.status) return false;
+          if (where?.scheduledFor?.lte && item.scheduledFor > where.scheduledFor.lte) return false;
+          return true;
+        });
+        if (orderBy?.scheduledFor === 'asc') {
+          filtered = filtered.sort((a, b) => a.scheduledFor.getTime() - b.scheduledFor.getTime());
+        } else if (orderBy?.scheduledFor === 'desc') {
+          filtered = filtered.sort((a, b) => b.scheduledFor.getTime() - a.scheduledFor.getTime());
+        }
+        if (typeof take === 'number') {
+          filtered = filtered.slice(0, take);
+        }
+        return filtered;
+      },
+      update: async ({ where, data }: any) => {
+        const target = scheduledCheckins.find((s) => s.id === where.id);
+        if (!target) throw new Error(`ScheduledCheckin ${where.id} not found`);
+        if (data.status !== undefined) target.status = data.status;
+        if (data.sentAt !== undefined) target.sentAt = data.sentAt;
+        if (data.metadata !== undefined) target.metadata = data.metadata;
+        target.updatedAt = nextDate();
+        return target;
       },
     },
     $transaction: async (fn: (tx: any) => Promise<any>) => fn(client),
@@ -1197,7 +1260,48 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Follow-up 2h/3h, verificação humana checkbox e defesa contra Prompt Injection no WhatsApp validados.');
 
-    console.log(`\n✅ TODOS OS ${passed}/19 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
+    console.log('▶ [FUNCIONAL 13/13] Persistência em banco dos agendamentos (2h/3h e pós-retorno) + worker pós-reinicialização...');
+    const scheduledListA = await requestJson(baseUrl, '/api/routine/scheduled-checkins', {
+      token: tokenA,
+    });
+    assert.strictEqual(scheduledListA.status, 200);
+    assert.ok(
+      scheduledListA.data.checkins.length >= 3,
+      'Agendamentos pós-chegada e 2h/3h devem estar persistidos no banco'
+    );
+    assert.ok(
+      scheduledListA.data.checkins.some((c: any) => c.kind === 'POST_ARRIVAL_HOME'),
+      'Deve persistir POST_ARRIVAL_HOME'
+    );
+    assert.ok(
+      scheduledListA.data.checkins.some((c: any) => c.kind === 'ADAPTIVE_FOLLOWUP'),
+      'Deve persistir ADAPTIVE_FOLLOWUP'
+    );
+
+    // Isolamento multi-tenant: Usuário B não vê agendamentos do Usuário A
+    const scheduledListB = await requestJson(baseUrl, '/api/routine/scheduled-checkins', {
+      token: tokenB,
+    });
+    assert.strictEqual(scheduledListB.status, 200);
+    assert.strictEqual(scheduledListB.data.checkins.length, 0);
+
+    // Simula reinicialização na nuvem 4 horas depois -> worker processa todos os PENDING vencidos
+    const futureWorkerService = new NeuralService(mockPrisma);
+    const futureDate = new Date(Date.now() + 4 * 60 * 60 * 1000);
+    const workerResult = await futureWorkerService.processDueScheduledCheckins(futureDate);
+    assert.ok(workerResult.sentIds.length >= 3, 'Worker deve despachar agendamentos vencidos');
+
+    const afterWorkerListA = await requestJson(baseUrl, '/api/routine/scheduled-checkins', {
+      token: tokenA,
+    });
+    assert.ok(
+      afterWorkerListA.data.checkins.every((c: any) => c.status === 'SENT' && Boolean(c.sentAt)),
+      'Todos os agendamentos vencidos devem ser marcados como SENT com sentAt'
+    );
+    passed += 1;
+    console.log('  ✔ Persistência de agendamentos, isolamento por userId e worker de recuperação validados.');
+
+    console.log(`\n✅ TODOS OS ${passed}/20 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
   } finally {
     global.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

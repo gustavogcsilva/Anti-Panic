@@ -29,6 +29,9 @@ export function createRoutineRouter(controller = new NeuralController()): Router
   routineRouter.post('/schedule-followup', replyLimiter, (req, res, next) =>
     controller.scheduleFollowUp(req, res, next)
   );
+  routineRouter.get('/scheduled-checkins', summaryLimiter, (req, res, next) =>
+    controller.getScheduledCheckins(req, res, next)
+  );
 
   return routineRouter;
 }
