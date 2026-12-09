@@ -9,10 +9,12 @@ import path from 'path';
 import type { PrismaClient } from '@prisma/client';
 import { NeuralController } from '../controllers/neural.controller';
 import { OnboardingController } from '../controllers/onboarding.controller';
+import { WhatsAppWebhookController } from '../controllers/whatsappWebhook.controller';
 import { errorMiddleware } from '../middlewares/error.middleware';
 import { createNeuralRouter } from '../routes/neural.routes';
 import { createOnboardingRouter } from '../routes/onboarding.routes';
 import { createRoutineRouter } from '../routes/routine.routes';
+import { createWhatsAppRouter } from '../routes/whatsapp.routes';
 import { NeuralService } from '../services/neural.service';
 import { OnboardingService } from '../services/onboarding.service';
 import { computeAdaptiveFollowUpHours } from '../services/whatsappProactive.service';
@@ -114,6 +116,13 @@ function createInMemoryPrisma() {
     },
     userProfile: {
       findUnique: async ({ where }: any) => profiles.get(where.userId) ?? null,
+      findMany: async ({ where }: any) => {
+        const list = Array.from(profiles.values());
+        if (where?.whatsappPhone?.not === null) {
+          return list.filter((p) => p.whatsappPhone !== null);
+        }
+        return list;
+      },
       update: async ({ where, data }: any) => {
         const existing = profiles.get(where.userId);
         if (!existing) throw new Error(`Profile for ${where.userId} not found`);
@@ -375,11 +384,19 @@ async function runPhase1Suite() {
   testApp.use(helmet());
   testApp.use(express.json({ limit: '1mb' }));
   const onboardingController = new OnboardingController(new OnboardingService(mockPrisma));
-  const neuralController = new NeuralController(new NeuralService(mockPrisma));
+  const neuralServiceInstance = new NeuralService(mockPrisma);
+  const neuralController = new NeuralController(neuralServiceInstance);
+  const whatsappWebhookController = new WhatsAppWebhookController(
+    mockPrisma,
+    neuralServiceInstance
+  );
+  testApp.get('/health', (_req, res) => res.status(200).json({ status: 'ok' }));
+  testApp.get('/api/health', (_req, res) => res.status(200).json({ status: 'ok' }));
   testApp.use('/api/onboarding', createOnboardingRouter(onboardingController));
   testApp.use('/api/users/onboarding', createOnboardingRouter(onboardingController));
   testApp.use('/api/neural', createNeuralRouter(neuralController));
   testApp.use('/api/routine', createRoutineRouter(neuralController));
+  testApp.use('/api/whatsapp', createWhatsAppRouter(whatsappWebhookController));
   testApp.use(errorMiddleware);
 
   const server = http.createServer(testApp);
@@ -390,13 +407,24 @@ async function runPhase1Suite() {
   }
   const baseUrl = `http://127.0.0.1:${address.port}`;
 
-  // Interceptador controlado de fetch apenas para chamadas à Gemini API
+  // Interceptador controlado de fetch para chamadas à Gemini API e Meta Graph API
   const originalFetch = global.fetch;
   let lastGeminiRequestBody: any = null;
   let nextGeminiResponsePayload: Record<string, any> | null = null;
+  let lastMetaGraphRequest: { url: string; body: any } | null = null;
 
   global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    if (url.includes('graph.facebook.com')) {
+      lastMetaGraphRequest = {
+        url,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      };
+      return new Response(JSON.stringify({ messages: [{ id: 'wamid.test.123' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     if (url.includes('generativelanguage.googleapis.com')) {
       lastGeminiRequestBody = init?.body ? JSON.parse(String(init.body)) : null;
       const payload = nextGeminiResponsePayload ?? {
@@ -1301,7 +1329,112 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Persistência de agendamentos, isolamento por userId e worker de recuperação validados.');
 
-    console.log(`\n✅ TODOS OS ${passed}/20 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
+    console.log('▶ [FUNCIONAL 14/14] Webhook oficial da Meta (GET challenge, POST mensagem + statuses) e /api/health...');
+    process.env.WHATSAPP_VERIFY_TOKEN = 'respira-meta-verify-token-2026';
+    process.env.WHATSAPP_PROVIDER = 'meta';
+    process.env.WHATSAPP_TOKEN = 'EAAG_TEST_META_TOKEN';
+    process.env.WHATSAPP_PHONE_NUMBER_ID = '123456789012345';
+
+    // Health checks públicos
+    const health1 = await requestJson(baseUrl, '/health');
+    const health2 = await requestJson(baseUrl, '/api/health');
+    assert.strictEqual(health1.status, 200);
+    assert.strictEqual(health1.data.status, 'ok');
+    assert.strictEqual(health2.status, 200);
+    assert.strictEqual(health2.data.status, 'ok');
+
+    // GET /api/whatsapp/webhook com token válido -> 200 text/plain com hub.challenge puro
+    const verifyOkRes = await originalFetch(
+      `${baseUrl}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=respira-meta-verify-token-2026&hub.challenge=CHALLENGE_META_98765`
+    );
+    assert.strictEqual(verifyOkRes.status, 200);
+    assert.ok(verifyOkRes.headers.get('content-type')?.includes('text/plain'));
+    assert.strictEqual(await verifyOkRes.text(), 'CHALLENGE_META_98765');
+
+    // GET /api/whatsapp/webhook com token inválido -> 403
+    const verifyBadRes = await originalFetch(
+      `${baseUrl}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=token-errado&hub.challenge=12345`
+    );
+    assert.strictEqual(verifyBadRes.status, 403);
+
+    // POST /api/whatsapp/webhook com statuses -> 200 OK e ignorado sem loop
+    const statusResult = await whatsappWebhookController.processIncomingPayload({
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                statuses: [{ id: 'wamid.1', status: 'delivered' }],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    assert.strictEqual(statusResult.processedMessages, 0);
+    assert.strictEqual(statusResult.ignoredStatusEvents, 1);
+
+    // POST /api/whatsapp/webhook com mensagem de texto -> 200 OK imediato + grava na Rede Neural + responde via Meta Graph API
+    nextGeminiResponsePayload = {
+      sessionSummary: 'Mensagem recebida via Meta Cloud API registrada com sucesso.',
+      criticalRisk: false,
+      criticalRiskReason: '',
+      nodes: [
+        {
+          tempId: 'n_meta_1',
+          type: 'MOOD_CHECK',
+          label: 'Relato via WhatsApp Meta',
+          description: 'Chegou em casa tranquilo após o trabalho.',
+          intensity: 5,
+          timeOfDay: 'NOITE',
+          dominantEmotion: 'calmo',
+          missedRoutineActivity: false,
+          solutionWorked: null,
+          avoidedPhone: null,
+        },
+      ],
+      edges: [],
+    };
+    const metaPostHttp = await requestJson(baseUrl, '/api/whatsapp/webhook', {
+      method: 'POST',
+      body: {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                value: {
+                  messages: [
+                    {
+                      id: 'wamid.incoming.1',
+                      from: '5511999991111',
+                      type: 'text',
+                      text: { body: 'Cheguei em casa tranquilo depois do trabalho!' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    assert.strictEqual(metaPostHttp.status, 200);
+    assert.strictEqual(metaPostHttp.data.received, true);
+
+    // Aguarda breve tick do processamento assíncrono do webhook
+    await new Promise((r) => setTimeout(r, 80));
+    const metaReq = lastMetaGraphRequest as { url: string; body: any } | null;
+    assert.ok(
+      metaReq?.url.includes('https://graph.facebook.com/v21.0/123456789012345/messages'),
+      'Deve enviar resposta oficial via Meta Graph API v21.0'
+    );
+    assert.strictEqual(metaReq?.body?.messaging_product, 'whatsapp');
+    passed += 1;
+    console.log('  ✔ Webhook Meta (GET challenge, POST mensagem, ignore statuses, Graph API v21.0) e /api/health validados.');
+
+    console.log(`\n✅ TODOS OS ${passed}/21 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
   } finally {
     global.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

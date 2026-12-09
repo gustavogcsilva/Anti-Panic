@@ -2275,36 +2275,27 @@ export class NeuralService {
       take: 50,
     });
 
+    const whatsappService = new WhatsAppProactiveService();
     const sentIds: string[] = [];
 
     for (const item of dueItems) {
       let deliveryMode = 'PERSISTED_SIMULATOR';
       let nextStatus: 'SENT' | 'FAILED' = 'SENT';
 
-      if (env.WHATSAPP_API_URL.trim() && env.WHATSAPP_API_TOKEN.trim()) {
-        try {
-          const profile = await this.prisma.userProfile.findUnique({
-            where: { userId: item.userId },
-            select: { whatsappPhone: true },
-          });
-          if (profile?.whatsappPhone) {
-            const response = await fetch(env.WHATSAPP_API_URL.trim(), {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${env.WHATSAPP_API_TOKEN.trim()}`,
-              },
-              body: JSON.stringify({
-                to: profile.whatsappPhone,
-                message: item.messageText,
-                kind: item.kind,
-              }),
-            });
-            deliveryMode = response.ok ? 'WEBHOOK_DISPATCHED' : 'WEBHOOK_HTTP_ERROR';
-            if (!response.ok) nextStatus = 'FAILED';
-          }
-        } catch {
-          deliveryMode = 'WEBHOOK_NETWORK_ERROR';
+      const profile = await this.prisma.userProfile.findUnique({
+        where: { userId: item.userId },
+        select: { whatsappPhone: true },
+      });
+
+      if (profile?.whatsappPhone) {
+        const sendResult = await whatsappService.sendTextMessage(
+          profile.whatsappPhone,
+          item.messageText
+        );
+        deliveryMode = `${sendResult.provider.toUpperCase()}_${
+          sendResult.delivered ? 'DISPATCHED' : 'FAILED'
+        }`;
+        if (!sendResult.delivered) {
           nextStatus = 'FAILED';
         }
       }

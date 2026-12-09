@@ -40,6 +40,14 @@ export interface AdaptiveFollowUpResult {
   maxExchangesPerEvent: number;
 }
 
+export interface SendWhatsAppTextResult {
+  delivered: boolean;
+  provider: 'meta' | 'webhook' | 'simulator';
+  statusCode?: number;
+  externalMessageId?: string;
+  error?: string;
+}
+
 export const POST_ARRIVAL_COOLDOWN_MS = 2 * 60 * 60 * 1000; // 2 horas entre disparos pós-chegada
 export const DEFAULT_ACCOMMODATION_DELAY_MINUTES = 10; // entre 5 e 15 min
 export const MAX_WHATSAPP_EXCHANGES_PER_EVENT = 2; // economia máxima de mensagens/tokens
@@ -62,6 +70,125 @@ export function computeAdaptiveFollowUpHours(intensity: number): 2 | 3 {
 }
 
 export class WhatsAppProactiveService {
+  /**
+   * Envia mensagem de texto pelo provedor configurado:
+   * - WHATSAPP_PROVIDER="meta": Meta WhatsApp Cloud API (https://graph.facebook.com/v21.0/{phoneNumberId}/messages)
+   * - WHATSAPP_PROVIDER="webhook": Webhook genérico (Evolution API / gateway custom)
+   * - fallback seguro: modo simulador local sem custos
+   */
+  public async sendTextMessage(
+    toPhone: string,
+    bodyText: string
+  ): Promise<SendWhatsAppTextResult> {
+    const cleanDigits = toPhone.replace(/\D/g, '');
+    const cleanBody = sanitizePlainText(bodyText, 1000);
+    if (!cleanDigits || !cleanBody) {
+      return { delivered: false, provider: 'simulator', error: 'Destinatário ou texto vazio.' };
+    }
+
+    const provider = (process.env.WHATSAPP_PROVIDER || env.WHATSAPP_PROVIDER || 'simulator')
+      .trim()
+      .toLowerCase();
+    const metaToken = (process.env.WHATSAPP_TOKEN || env.WHATSAPP_TOKEN || '').trim();
+    const metaPhoneId = (
+      process.env.WHATSAPP_PHONE_NUMBER_ID ||
+      env.WHATSAPP_PHONE_NUMBER_ID ||
+      ''
+    ).trim();
+    const graphVersion = (
+      process.env.WHATSAPP_GRAPH_VERSION ||
+      env.WHATSAPP_GRAPH_VERSION ||
+      'v21.0'
+    ).trim();
+
+    if (provider === 'meta' && metaToken && metaPhoneId) {
+      const endpoint = `https://graph.facebook.com/${encodeURIComponent(
+        graphVersion
+      )}/${encodeURIComponent(metaPhoneId)}/messages`;
+
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${metaToken}`,
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: cleanDigits,
+            type: 'text',
+            text: {
+              preview_url: true,
+              body: cleanBody,
+            },
+          }),
+        });
+
+        const data = (await response.json().catch(() => ({}))) as {
+          messages?: Array<{ id?: string }>;
+          error?: { message?: string };
+        };
+
+        if (!response.ok) {
+          return {
+            delivered: false,
+            provider: 'meta',
+            statusCode: response.status,
+            error: data.error?.message || `Meta Cloud API HTTP ${response.status}`,
+          };
+        }
+
+        return {
+          delivered: true,
+          provider: 'meta',
+          statusCode: response.status,
+          externalMessageId: data.messages?.[0]?.id,
+        };
+      } catch (err) {
+        return {
+          delivered: false,
+          provider: 'meta',
+          error: err instanceof Error ? err.message : 'Erro de rede ao chamar Meta Cloud API',
+        };
+      }
+    }
+
+    const webhookUrl = (process.env.WHATSAPP_API_URL || env.WHATSAPP_API_URL || '').trim();
+    const webhookToken = (process.env.WHATSAPP_API_TOKEN || env.WHATSAPP_API_TOKEN || '').trim();
+    if (provider === 'webhook' && webhookUrl && webhookToken) {
+      try {
+        const response = await fetch(webhookUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${webhookToken}`,
+          },
+          body: JSON.stringify({
+            to: cleanDigits,
+            message: cleanBody,
+          }),
+        });
+        return {
+          delivered: response.ok,
+          provider: 'webhook',
+          statusCode: response.status,
+        };
+      } catch (err) {
+        return {
+          delivered: false,
+          provider: 'webhook',
+          error: err instanceof Error ? err.message : 'Erro de rede no webhook WhatsApp',
+        };
+      }
+    }
+
+    return {
+      delivered: true,
+      provider: 'simulator',
+    };
+  }
+
   /**
    * Monta uma mensagem simples, acolhedora e direta pós-chegada em casa (pós-saída social/local).
    */

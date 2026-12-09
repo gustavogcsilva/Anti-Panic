@@ -8,10 +8,15 @@ import { onboardingRouter } from './onboarding.routes';
 import { panicLogRouter } from './panicLog.routes';
 import { preferencesRouter } from './preferences.routes';
 import { routineRouter } from './routine.routes';
+import { whatsappRouter } from './whatsapp.routes';
 
 const router = Router();
 
 router.get('/health', (_req, res) => {
+  res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+router.get('/api/health', (_req, res) => {
   res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
@@ -26,5 +31,6 @@ router.use('/api/onboarding', onboardingRouter);
 router.use('/api/users/onboarding', onboardingRouter);
 router.use('/api/neural', neuralRouter);
 router.use('/api/routine', routineRouter);
+router.use('/api/whatsapp', whatsappRouter);
 
 export { router };
