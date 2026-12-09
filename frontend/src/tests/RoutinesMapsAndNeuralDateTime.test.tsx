@@ -258,7 +258,7 @@ describe('Performance (Cache Espacial Nominatim) e Confirmação da Linha do Tem
 });
 
 describe('Landing Page Azul & Rotas com Múltiplos Pontos (Google/Apple Maps + JSON/KML)', () => {
-  it('renderiza a Landing Page pública com logo oficial, demo animada, CTAs e 3 pilares', () => {
+  it('renderiza a Landing Page pública com logo oficial, demo animada, caixa Respiração+PDF e vitrine interativa', () => {
     render(
       <MemoryRouter>
         <Landing />
@@ -267,11 +267,27 @@ describe('Landing Page Azul & Rotas com Múltiplos Pontos (Google/Apple Maps + J
 
     expect(screen.getByTestId('respira-landing-page')).toBeTruthy();
     expect(screen.getByTestId('live-product-demo')).toBeTruthy();
+    expect(screen.getByTestId('problem-highlight-banner')).toBeTruthy();
+    expect(screen.getByTestId('breathing-pdf-box')).toBeTruthy();
+    expect(screen.getByTestId('interactive-feature-showcase')).toBeTruthy();
     expect(screen.getByTestId('landing-hero-register').getAttribute('href')).toBe('/register');
     expect(screen.getByTestId('landing-hero-login').getAttribute('href')).toBe('/login');
-    expect(screen.getByText(/Contexto por Localização/i)).toBeTruthy();
-    expect(screen.getByText(/Rede Neural & Linha do Tempo/i)).toBeTruthy();
-    expect(screen.getByText(/Agente Acolhedor & Rotinas/i)).toBeTruthy();
+    expect(screen.getByText(/Exercícios de Respiração Guiada/i)).toBeTruthy();
+    expect(screen.getByText(/Relatórios em PDF Prontos para Compartilhar/i)).toBeTruthy();
+
+    // Testa interação dinâmica (hover/click) na vitrine e abertura do modal de ampliação
+    fireEvent.mouseEnter(screen.getByTestId('showcase-tab-antipanic'));
+    expect(screen.getByTestId('showcase-active-panel').textContent).toContain(
+      'Botão Antipânico'
+    );
+
+    fireEvent.click(screen.getByTestId('showcase-tab-pdf'));
+    expect(screen.getByTestId('showcase-active-panel').textContent).toContain(
+      'Relatórios em PDF'
+    );
+
+    fireEvent.click(screen.getByTestId('showcase-zoom-button'));
+    expect(screen.getByTestId('showcase-modal')).toBeTruthy();
   });
 
   it('gera URL de rota com origem, waypoints e destino no Google Maps (Android) e Apple Maps (iOS)', () => {

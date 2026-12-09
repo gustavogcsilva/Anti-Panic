@@ -1,6 +1,16 @@
-import { ArrowRight, Brain, Compass, MessageCircleHeart } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Brain,
+  Compass,
+  FileText,
+  MessageCircleHeart,
+  ShieldAlert,
+  Wind,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { RespiraLogo } from '../components/brand/RespiraLogo';
+import { FeatureShowcase } from '../components/landing/FeatureShowcase';
 import { LiveProductDemo } from '../components/landing/LiveProductDemo';
 
 const PILLARS = [
@@ -74,7 +84,7 @@ export function Landing() {
             className="pointer-events-none absolute -top-24 left-1/2 h-80 w-[44rem] -translate-x-1/2 rounded-full bg-gradient-to-r from-[#38BDF8]/25 via-[#2DD4BF]/20 to-[#1E3A8A]/15 blur-3xl"
           />
 
-          <div className="relative mx-auto max-w-6xl px-4 pb-16 pt-10 sm:px-6 sm:pt-14 lg:pb-20 lg:pt-16">
+          <div className="relative mx-auto max-w-6xl px-4 pb-12 pt-10 sm:px-6 sm:pt-14 lg:pb-16 lg:pt-16">
             <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
               {/* Esquerda: Headline magnética + 2 linhas + CTAs */}
               <div className="lg:col-span-6">
@@ -125,8 +135,133 @@ export function Landing() {
           </div>
         </section>
 
-        {/* 3. Três Pilares Visuais Rápidos */}
-        <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
+        {/* 3. Acento Pontual e Sóbrio: O Problema Resolvido (Urgência Consciente) */}
+        <section className="mx-auto max-w-6xl px-4 pb-6 sm:px-6">
+          <div
+            data-testid="problem-highlight-banner"
+            className="flex flex-col justify-between gap-4 rounded-3xl border border-[#FDBA74]/60 bg-gradient-to-r from-[#FFF7ED] via-[#FFFFFF] to-[#F0F9FF] p-5 shadow-sm sm:flex-row sm:items-center sm:p-6"
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#FFEDD5] text-[#C2410C]">
+                <AlertCircle className="h-5 w-5" />
+              </div>
+              <div>
+                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wider text-[#C2410C]">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Quando o cansaço acumulado passa despercebido
+                </span>
+                <p className="mt-1 text-sm font-bold text-[#0F172A] sm:text-base">
+                  Crises de ansiedade raramente surgem do nada — mas na hora do pico você precisa
+                  de apoio em segundos.
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-[#475569] sm:text-sm">
+                  O Respira combina o <strong>Botão Antipânico imediato</strong> (com áudio
+                  offline e respiração guiada) com o mapeamento contínuo dos seus lugares e
+                  rotinas para agir antes que a sobrecarga tome conta.
+                </p>
+              </div>
+            </div>
+
+            <a
+              href="#vitrine"
+              className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-[#FDBA74] bg-[#FFFFFF] px-4 py-2.5 text-xs font-extrabold text-[#9A3412] transition hover:bg-[#FFF7ED] sm:self-center"
+            >
+              <span>Ver Botão Antipânico</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </section>
+
+        {/* 4. Caixa Dedicada: Respiração Guiada + Relatórios em PDF */}
+        <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+          <div
+            data-testid="breathing-pdf-box"
+            className="grid gap-5 rounded-3xl border border-[#BAE6FD]/80 bg-[#FFFFFF]/90 p-5 shadow-lg shadow-[#0EA5E9]/8 backdrop-blur sm:p-7 md:grid-cols-2"
+          >
+            {/* Lado A: Exercícios de Respiração Guiada */}
+            <div className="flex flex-col justify-between rounded-2xl border border-[#99F6E4]/70 bg-gradient-to-br from-[#F0FDFA] to-[#F0F9FF] p-5">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#CCFBF1] text-[#0F766E]">
+                    <Wind className="h-5 w-5" />
+                  </div>
+                  <span className="rounded-full bg-[#FFFFFF] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#0F766E] shadow-sm">
+                    Ritmo Visual Calmo
+                  </span>
+                </div>
+                <h2 className="mt-4 text-lg font-extrabold text-[#0F172A]">
+                  Exercícios de Respiração Guiada
+                </h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
+                  Desacelere em momentos de ansiedade ou tensão com um guia visual sereno que
+                  conduz cada ciclo no seu ritmo, mesmo sem internet.
+                </p>
+              </div>
+
+              <div className="mt-5 grid grid-cols-3 gap-2 text-center">
+                {[
+                  { phase: 'Inspirar', time: '4 seg', tone: 'bg-[#E0F2FE] text-[#0369A1]' },
+                  { phase: 'Segurar', time: '7 seg', tone: 'bg-[#DBEAFE] text-[#1E3A8A]' },
+                  { phase: 'Soltar', time: '8 seg', tone: 'bg-[#CCFBF1] text-[#0F766E]' },
+                ].map((step) => (
+                  <div key={step.phase} className={`rounded-xl px-2.5 py-2 ${step.tone}`}>
+                    <p className="text-xs font-extrabold">{step.phase}</p>
+                    <p className="text-[11px] font-semibold opacity-85">{step.time}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Lado B: Relatórios em PDF */}
+            <div className="flex flex-col justify-between rounded-2xl border border-[#BFDBFE]/80 bg-gradient-to-br from-[#EFF6FF] to-[#F8FAFC] p-5">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#DBEAFE] text-[#1E3A8A]">
+                    <FileText className="h-5 w-5" />
+                  </div>
+                  <span className="rounded-full bg-[#FFFFFF] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#1E3A8A] shadow-sm">
+                    Exportação Estruturada
+                  </span>
+                </div>
+                <h2 className="mt-4 text-lg font-extrabold text-[#0F172A]">
+                  Relatórios em PDF Prontos para Compartilhar
+                </h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
+                  Gere documentos claros com resumos, rotinas confirmadas, reflexões e histórico
+                  por data para acompanhar sua evolução ou levar ao acompanhamento profissional.
+                </p>
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center gap-2 text-[11px] font-bold text-[#1E3A8A]">
+                <span className="rounded-lg border border-[#BFDBFE] bg-[#FFFFFF] px-2.5 py-1.5">
+                  Filtro por período
+                </span>
+                <span className="rounded-lg border border-[#BFDBFE] bg-[#FFFFFF] px-2.5 py-1.5">
+                  Resumo + Observações
+                </span>
+                <span className="rounded-lg border border-[#BFDBFE] bg-[#FFFFFF] px-2.5 py-1.5">
+                  Histórico de rotinas
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 5. Vitrine Dinâmica Interativa (Hover no Desktop + Clique/Toque no Mobile + Modal) */}
+        <FeatureShowcase
+          ctaSlot={
+            <Link
+              to="/register"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0EA5E9] to-[#1E3A8A] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:brightness-110"
+            >
+              <span>Experimentar gratuitamente</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          }
+        />
+
+        {/* 6. Três Pilares Visuais Rápidos */}
+        <section className="mx-auto max-w-6xl px-4 pb-12 pt-4 sm:px-6 sm:pb-16">
           <div className="grid gap-5 md:grid-cols-3">
             {PILLARS.map((pillar) => {
               const Icon = pillar.icon;
@@ -152,8 +287,8 @@ export function Landing() {
           </div>
         </section>
 
-        {/* 4. Chamada Final Serena */}
-        <section className="mx-auto max-w-6xl px-4 pb-16 pt-4 sm:px-6">
+        {/* 7. Chamada Final Serena */}
+        <section className="mx-auto max-w-6xl px-4 pb-16 pt-2 sm:px-6">
           <div className="relative overflow-hidden rounded-[28px] bg-gradient-to-r from-[#0F172A] via-[#1E3A8A] to-[#0EA5E9] p-7 text-white shadow-xl shadow-[#1E3A8A]/20 sm:p-10">
             <div
               aria-hidden="true"

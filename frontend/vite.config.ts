@@ -8,6 +8,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
+        'favicon.svg',
         'icons/icon.svg',
         'audio/fallback-calm.wav',
         'audio/piano-suave.wav',
@@ -18,7 +19,7 @@ export default defineConfig({
         short_name: 'Respira',
         description:
           'Botão de pânico sensorial com áudio acolhedor offline, vibração calmante e guia de respiração.',
-        theme_color: '#060D1F',
+        theme_color: '#0EA5E9',
         background_color: '#060D1F',
         display: 'standalone',
         orientation: 'portrait',
@@ -26,6 +27,12 @@ export default defineConfig({
         start_url: '/',
         lang: 'pt-BR',
         icons: [
+          {
+            src: '/favicon.svg',
+            sizes: 'any',
+            type: 'image/svg+xml',
+            purpose: 'any',
+          },
           {
             src: '/icons/icon.svg',
             sizes: 'any',
