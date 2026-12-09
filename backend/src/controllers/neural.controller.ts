@@ -112,11 +112,28 @@ const updateTimelineNodeSchema = z
 
 const confirmTimelineSchema = z
   .object({
-    nodeIds: z.array(z.string().uuid()).max(100).optional(),
+    nodeIds: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
     dateKey: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .optional(),
+  })
+  .strict();
+
+const importRoutePointSchema = z
+  .object({
+    latitude: z.number().finite().min(-90).max(90),
+    longitude: z.number().finite().min(-180).max(180),
+    label: z.string().trim().max(120).optional(),
+    addressLabel: z.string().trim().max(160).optional(),
+    timestamp: z.string().datetime().optional(),
+  })
+  .strict();
+
+const importRouteSchema = z
+  .object({
+    sourceFormat: z.enum(['json', 'kml']).optional(),
+    points: z.array(importRoutePointSchema).min(1, 'Envie ao menos 1 ponto de rota.').max(40),
   })
   .strict();
 
@@ -297,6 +314,24 @@ export class NeuralController {
       const parsed = confirmTimelineSchema.parse(req.body ?? {});
       const result = await this.neuralService.confirmTimeline(req.user.id, parsed);
       res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async importRouteTimeline(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const parsed = importRouteSchema.parse(req.body ?? {});
+      const result = await this.neuralService.importRoutePoints(req.user.id, parsed);
+      res.status(201).json(result);
     } catch (error) {
       next(error);
     }

@@ -18,6 +18,7 @@ import {
   type DeviceCoordinates,
 } from '../services/geolocation';
 import type { InAppLocationPrompt, SavedLocation } from '../types';
+import type { RouteWaypoint } from '../utils/nativeMaps';
 
 interface LocationSyncResult {
   ok: boolean;
@@ -29,6 +30,7 @@ interface LocationCheckinContextValue {
   bannerPrompt: InAppLocationPrompt | null;
   modalPrompt: InAppLocationPrompt | null;
   isSyncingLocation: boolean;
+  trailPoints: RouteWaypoint[];
   openModalForPrompt: (prompt?: InAppLocationPrompt | null) => void;
   dismissBanner: () => void;
   closeModal: () => void;
@@ -50,8 +52,42 @@ const LocationCheckinContext = createContext<LocationCheckinContextValue | null>
 
 const EARTH_RADIUS_M = 6_371_000;
 const MIN_MOVEMENT_METERS = 20;
+const MIN_TRAIL_STEP_METERS = 35;
+const MAX_TRAIL_POINTS = 60;
 const PING_THROTTLE_MS = 10_000;
 const ROUTINE_SYNC_THROTTLE_MS = 5 * 60 * 1000;
+
+function getTrailStorageKey(userId: string): string {
+  const now = new Date();
+  const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  return `respira_route_trail_${userId}_${dateKey}`;
+}
+
+function loadTrailFromStorage(userId: string): RouteWaypoint[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(getTrailStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(-MAX_TRAIL_POINTS) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveTrailToStorage(userId: string, points: RouteWaypoint[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      getTrailStorageKey(userId),
+      JSON.stringify(points.slice(-MAX_TRAIL_POINTS))
+    );
+  } catch {
+    // Ignora cota de localStorage
+  }
+}
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -89,11 +125,40 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
   const [bannerPrompt, setBannerPrompt] = useState<InAppLocationPrompt | null>(null);
   const [modalPrompt, setModalPrompt] = useState<InAppLocationPrompt | null>(null);
   const [isSyncingLocation, setIsSyncingLocation] = useState(false);
+  const [trailPoints, setTrailPoints] = useState<RouteWaypoint[]>([]);
 
   const lastPingCoordsRef = useRef<DeviceCoordinates | null>(null);
   const lastPingAtRef = useRef<number>(0);
   const lastRoutineSyncAtRef = useRef<number>(0);
   const isProcessingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) {
+      setTrailPoints([]);
+      return;
+    }
+    setTrailPoints(loadTrailFromStorage(user.id));
+  }, [isAuthenticated, user?.id]);
+
+  const appendTrailPoint = useCallback(
+    (point: RouteWaypoint) => {
+      if (!user?.id) return;
+      setTrailPoints((prev) => {
+        const last = prev[prev.length - 1];
+        if (
+          last &&
+          haversineMeters(last.latitude, last.longitude, point.latitude, point.longitude) <
+            MIN_TRAIL_STEP_METERS
+        ) {
+          return prev;
+        }
+        const next = [...prev, point].slice(-MAX_TRAIL_POINTS);
+        saveTrailToStorage(user.id, next);
+        return next;
+      });
+    },
+    [user?.id]
+  );
 
   const openModalForPrompt = useCallback(
     (prompt?: InAppLocationPrompt | null) => {
@@ -179,6 +244,14 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        // Registra ponto sequencial da trilha ativa no PWA
+        appendTrailPoint({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          label: detectedPlaceName ?? detectedAddressLabel ?? null,
+          timestamp: new Date().toISOString(),
+        });
+
         const result = await api.sendLocationPing({
           latitude: coords.latitude,
           longitude: coords.longitude,
@@ -217,7 +290,7 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
         isProcessingRef.current = false;
       }
     },
-    [isAuthenticated, user?.profile]
+    [isAuthenticated, user?.profile, appendTrailPoint]
   );
 
   const syncNow = useCallback(async (): Promise<LocationSyncResult> => {
@@ -400,6 +473,7 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
         bannerPrompt,
         modalPrompt,
         isSyncingLocation,
+        trailPoints,
         openModalForPrompt,
         dismissBanner,
         closeModal,

@@ -53,6 +53,9 @@ export function createNeuralRouter(controller = new NeuralController()): Router 
   neuralRouter.post('/timeline/confirm', pingRateLimiter, (req, res, next) =>
     controller.confirmTimeline(req, res, next)
   );
+  neuralRouter.post('/timeline/import-route', pingRateLimiter, (req, res, next) =>
+    controller.importRouteTimeline(req, res, next)
+  );
 
   return neuralRouter;
 }

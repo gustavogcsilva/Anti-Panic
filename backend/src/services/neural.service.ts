@@ -2483,7 +2483,7 @@ export class NeuralService {
     if (input.nodeIds && input.nodeIds.length > 0) {
       whereClause = {
         userId,
-        id: { in: input.nodeIds.slice(0, 100) },
+        id: { in: input.nodeIds.slice(0, 200) },
       };
     } else if (input.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(input.dateKey)) {
       const start = new Date(`${input.dateKey}T00:00:00.000Z`);
@@ -2497,7 +2497,7 @@ export class NeuralService {
     const targets = await this.prisma.neuralNode.findMany({
       where: whereClause,
       orderBy: { createdAt: 'asc' },
-      take: 100,
+      take: 200,
     });
 
     if (targets.length === 0) {
@@ -2515,6 +2515,7 @@ export class NeuralService {
             ? { ...(node.metadata as Record<string, unknown>) }
             : {};
         meta.status = 'confirmed';
+        meta.confirmedAt = nowIso;
         meta.timelineConfirmedAt = nowIso;
         if (index > 0 && !meta.previousEventId) {
           meta.previousEventId = targets[index - 1].id;
@@ -2532,6 +2533,118 @@ export class NeuralService {
       confirmedCount: targets.length,
       confirmedAt: nowIso,
       confirmedNodeIds: targets.map((t) => t.id),
+    };
+  }
+
+  /**
+   * Importa pontos de rota exportados pelo usuário (JSON/KML) para a linha do tempo
+   * e conecta sequencialmente os nós na Rede Neural 3D.
+   */
+  public async importRoutePoints(
+    userId: string,
+    input: {
+      sourceFormat?: 'json' | 'kml';
+      points: Array<{
+        latitude: number;
+        longitude: number;
+        label?: string;
+        addressLabel?: string;
+        timestamp?: string;
+      }>;
+    }
+  ): Promise<{
+    importedCount: number;
+    createdNodes: NeuralNode[];
+  }> {
+    const now = new Date();
+    const sortedPoints = [...input.points].slice(0, 40).sort((a, b) => {
+      const ta = a.timestamp ? new Date(a.timestamp).getTime() : now.getTime();
+      const tb = b.timestamp ? new Date(b.timestamp).getTime() : now.getTime();
+      return ta - tb;
+    });
+
+    const latestExisting = await this.prisma.neuralNode.findFirst({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
+    });
+
+    let previousNodeId: string | null = latestExisting?.id ?? null;
+    const createdNodes: NeuralNode[] = [];
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const [index, pt] of sortedPoints.entries()) {
+        const cleanLabel =
+          sanitizePlainText(pt.label ?? '', 120) || `Parada de rota #${index + 1}`;
+        const cleanAddress = sanitizePlainText(pt.addressLabel ?? '', 160) || null;
+        const pointDate =
+          pt.timestamp && !Number.isNaN(new Date(pt.timestamp).getTime())
+            ? new Date(pt.timestamp)
+            : new Date(now.getTime() + index * 1000);
+        const approxCoords = formatApproxCoords(pt.latitude, pt.longitude);
+
+        const created = await tx.neuralNode.create({
+          data: {
+            userId,
+            type: 'MOOD_CHECK',
+            label: cleanLabel.slice(0, 160),
+            description: `Ponto de percurso importado (${(input.sourceFormat ?? 'json').toUpperCase()}) em ${cleanAddress ?? approxCoords}.`,
+            intensity: 5,
+            createdAt: pointDate,
+            metadata: {
+              source: 'route_import',
+              sourceFormat: input.sourceFormat ?? 'json',
+              status: 'confirmed',
+              confirmedAt: now.toISOString(),
+              timelineConfirmedAt: now.toISOString(),
+              previousEventId: previousNodeId,
+              timestamp: pointDate.toISOString(),
+              latitude: pt.latitude,
+              longitude: pt.longitude,
+              location: {
+                name: cleanLabel,
+                addressLabel: cleanAddress,
+                approxCoords,
+                latitude: pt.latitude,
+                longitude: pt.longitude,
+                confirmedBy: 'manual',
+              },
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        createdNodes.push(created);
+
+        if (previousNodeId && previousNodeId !== created.id) {
+          await tx.neuralEdge.upsert({
+            where: {
+              userId_sourceNodeId_targetNodeId_relationType: {
+                userId,
+                sourceNodeId: previousNodeId,
+                targetNodeId: created.id,
+                relationType: 'CORRELATED_WITH',
+              },
+            },
+            create: {
+              userId,
+              sourceNodeId: previousNodeId,
+              targetNodeId: created.id,
+              relationType: 'CORRELATED_WITH',
+              weight: 1.0,
+            },
+            update: {
+              weight: { increment: 0.25 },
+            },
+          });
+        }
+
+        previousNodeId = created.id;
+      }
+    });
+
+    return {
+      importedCount: createdNodes.length,
+      createdNodes,
     };
   }
 

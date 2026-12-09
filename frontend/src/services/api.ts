@@ -515,4 +515,23 @@ export const api = {
       method: 'GET',
     });
   },
+
+  importRouteTimeline(payload: {
+    sourceFormat?: 'json' | 'kml';
+    points: Array<{
+      latitude: number;
+      longitude: number;
+      label?: string;
+      addressLabel?: string;
+      timestamp?: string;
+    }>;
+  }): Promise<{
+    importedCount: number;
+    createdNodes: NeuralNode[];
+  }> {
+    return request('/api/neural/timeline/import-route', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };

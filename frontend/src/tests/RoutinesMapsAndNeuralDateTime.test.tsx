@@ -7,6 +7,7 @@ import {
 } from '../components/neural/neuralGraphUtils';
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
 import { TimelineReviewPanel } from '../components/neural/TimelineReviewPanel';
+import { Landing } from '../pages/Landing';
 import { api } from '../services/api';
 import {
   clearReverseGeocodeCache,
@@ -15,9 +16,11 @@ import {
 import type { NeuralGraphResponse } from '../types';
 import {
   buildNativeMapUrl,
+  buildNativeRouteMapUrl,
   detectMapPlatform,
   NATIVE_MAPS_LIMITATION_NOTICE,
 } from '../utils/nativeMaps';
+import { parseRouteExportFile } from '../utils/routeImport';
 
 describe('Mapas Nativos (iOS Apple Maps vs Android/Desktop Google Maps)', () => {
   it('detecta iOS e gera link maps.apple.com com coordenadas e fallback por endereço', () => {
@@ -204,8 +207,132 @@ describe('Performance (Cache Espacial Nominatim) e Confirmação da Linha do Tem
     await waitFor(() => {
       expect(confirmSpy).toHaveBeenCalledWith({ nodeIds: ['n-older', 'n-newer'] });
       expect(onMutated).toHaveBeenCalled();
+      expect(screen.getByTestId('timeline-confirmed-badge')).toBeTruthy();
     });
 
     confirmSpy.mockRestore();
+  });
+
+  it('mantém o selo "Linha do tempo confirmada" visível após recarregar (F5) quando metadata.confirmedAt está persistido', () => {
+    render(
+      <TimelineReviewPanel
+        nodes={[
+          {
+            id: 'n-1',
+            type: 'HABIT',
+            label: 'Saída de Casa',
+            description: 'Saída tranquila.',
+            intensity: 6,
+            createdAt: '2026-12-09T10:00:00.000Z',
+            metadata: {
+              status: 'confirmed',
+              confirmedAt: '2026-12-09T15:10:00.000Z',
+              location: { name: 'Casa', latitude: -8.05, longitude: -34.9 },
+            },
+          },
+          {
+            id: 'n-2',
+            type: 'MOOD_CHECK',
+            label: 'Chegada no Trabalho',
+            description: 'Focado.',
+            intensity: 5,
+            createdAt: '2026-12-09T11:00:00.000Z',
+            metadata: {
+              status: 'confirmed',
+              confirmedAt: '2026-12-09T15:10:00.000Z',
+              location: { name: 'Trabalho', latitude: -8.07, longitude: -34.92 },
+            },
+          },
+        ]}
+        selectedNodeId={null}
+        onSelectNode={vi.fn()}
+        onTimelineMutated={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('timeline-confirmed-badge')).toBeTruthy();
+    const routeLink = screen.getByTestId('open-full-route-map-button');
+    expect(routeLink.getAttribute('href')).toContain('origin=-8.050000%2C-34.900000');
+    expect(routeLink.getAttribute('href')).toContain('destination=-8.070000%2C-34.920000');
+  });
+});
+
+describe('Landing Page Azul & Rotas com Múltiplos Pontos (Google/Apple Maps + JSON/KML)', () => {
+  it('renderiza a Landing Page pública com CTAs de Criar conta / Entrar e passos visuais', () => {
+    render(
+      <MemoryRouter>
+        <Landing />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('respira-landing-page')).toBeTruthy();
+    expect(screen.getByTestId('landing-hero-register').getAttribute('href')).toBe('/register');
+    expect(screen.getByTestId('landing-hero-login').getAttribute('href')).toBe('/login');
+    expect(screen.getByText(/Geolocalização Inteligente & Contexto/i)).toBeTruthy();
+    expect(screen.getByText(/Rede Neural 3D & Linha do Tempo/i)).toBeTruthy();
+    expect(screen.getByText(/Rotinas, Respiração Guiada & Apoio Imediato/i)).toBeTruthy();
+  });
+
+  it('gera URL de rota com origem, waypoints e destino no Google Maps (Android) e Apple Maps (iOS)', () => {
+    const waypoints = [
+      { latitude: -8.05, longitude: -34.9, label: 'Casa' },
+      { latitude: -8.06, longitude: -34.91, label: 'Padaria' },
+      { latitude: -8.07, longitude: -34.92, label: 'Trabalho' },
+    ];
+
+    const androidRoute = buildNativeRouteMapUrl(
+      waypoints,
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8)'
+    );
+    expect(androidRoute.appLabel).toBe('Google Maps');
+    expect(androidRoute.pointCount).toBe(3);
+    expect(androidRoute.url).toContain('https://www.google.com/maps/dir/?api=1');
+    expect(androidRoute.url).toContain('origin=-8.050000%2C-34.900000');
+    expect(androidRoute.url).toContain('waypoints=-8.060000%2C-34.910000');
+    expect(androidRoute.url).toContain('destination=-8.070000%2C-34.920000');
+
+    const iosRoute = buildNativeRouteMapUrl(
+      waypoints,
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)'
+    );
+    expect(iosRoute.appLabel).toBe('Apple Maps');
+    expect(iosRoute.url).toContain('https://maps.apple.com/?saddr=-8.050000%2C-34.900000');
+    expect(iosRoute.url).toContain('daddr=-8.060000,-34.910000+to:-8.070000,-34.920000');
+  });
+
+  it('faz parsing de arquivos de histórico de rota em JSON (Google Timeline) e KML', () => {
+    const jsonSample = JSON.stringify({
+      semanticSegments: [
+        {
+          startTime: '2026-12-09T08:00:00Z',
+          visit: {
+            topCandidate: {
+              semanticType: 'Casa',
+              placeLocation: { latLng: '-8.0500°, -34.9000°' },
+            },
+          },
+        },
+        {
+          startTime: '2026-12-09T09:00:00Z',
+          timelinePath: [
+            { point: '-8.0700°, -34.9200°', time: '2026-12-09T09:15:00Z' },
+          ],
+        },
+      ],
+    });
+    const parsedJson = parseRouteExportFile(jsonSample, 'timeline.json');
+    expect(parsedJson.format).toBe('json');
+    expect(parsedJson.points.length).toBe(2);
+
+    const kmlSample = `<?xml version="1.0" encoding="UTF-8"?>
+      <kml><Document>
+        <Placemark><name>Parque</name><Point><coordinates>-34.9044,-8.0369,0</coordinates></Point></Placemark>
+        <Placemark><name>Escritório</name><Point><coordinates>-34.9200,-8.0700,0</coordinates></Point></Placemark>
+      </Document></kml>`;
+    const parsedKml = parseRouteExportFile(kmlSample, 'rota.kml');
+    expect(parsedKml.format).toBe('kml');
+    expect(parsedKml.points.length).toBe(2);
+    expect(parsedKml.points[0].label).toBe('Parque');
+    expect(parsedKml.points[0].latitude).toBeCloseTo(-8.0369, 4);
   });
 });

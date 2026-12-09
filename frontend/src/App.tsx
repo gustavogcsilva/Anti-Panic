@@ -11,6 +11,7 @@ import { MusicPlayerProvider } from './contexts/MusicPlayerContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ForgotPassword } from './pages/ForgotPassword';
 import { Home } from './pages/Home';
+import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { ResetPassword } from './pages/ResetPassword';
@@ -30,6 +31,33 @@ function RouteLoadingFallback() {
       Carregando módulo do Respira...
     </div>
   );
+}
+
+function HomeOrLanding() {
+  const { isLoading, isAuthenticated, hasPreferences } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#EDF6FF] px-6 text-center">
+        <div className="h-12 w-12 animate-pulse rounded-full bg-sky-500/30 p-2">
+          <div className="h-full w-full rounded-full bg-sky-600" />
+        </div>
+        <p className="mt-4 text-sm font-medium text-sky-900">
+          Preparando seu espaço seguro...
+        </p>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Landing />;
+  }
+
+  if (!hasPreferences) {
+    return <Navigate to="/preferences" replace />;
+  }
+
+  return <Home />;
 }
 
 function OnboardingGate() {
@@ -132,13 +160,14 @@ export function App() {
             }
           />
           <Route
-            path="/"
+            path="/welcome"
             element={
-              <ProtectedRoute requirePreferences>
-                <Home />
-              </ProtectedRoute>
+              <PublicOnlyRoute>
+                <Landing />
+              </PublicOnlyRoute>
             }
           />
+          <Route path="/" element={<HomeOrLanding />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
               </Suspense>

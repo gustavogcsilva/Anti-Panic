@@ -455,7 +455,51 @@ async function runSuite() {
     });
     assert.strictEqual(confirmTimelineRes.status, 200);
     assert.strictEqual(confirmTimelineRes.data.confirmedCount, 1);
-    console.log('  ✔ Popup de saída/chegada, edição sanitizada e confirmação da linha do tempo validados.');
+    assert.ok(confirmTimelineRes.data.confirmedAt, 'Deve retornar confirmedAt ISO');
+
+    // Recarrega grafo para garantir persistência pós-F5 de status='confirmed' e confirmedAt
+    const refreshedGraph = await requestJson(baseUrl, '/api/neural/graph', {
+      method: 'GET',
+      token: tokenA,
+    });
+    assert.strictEqual(refreshedGraph.status, 200);
+    const confirmedNodeAfterReload = refreshedGraph.data.nodes.find(
+      (n: { id: string }) => n.id === agentNode.id
+    );
+    assert.strictEqual(confirmedNodeAfterReload?.metadata?.status, 'confirmed');
+    assert.ok(
+      confirmedNodeAfterReload?.metadata?.confirmedAt,
+      'metadata.confirmedAt deve persistir no PostgreSQL após recarregar'
+    );
+
+    // 5. Importação de histórico de rota (JSON/KML) para a linha do tempo
+    const importRouteRes = await requestJson(baseUrl, '/api/neural/timeline/import-route', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        sourceFormat: 'json',
+        points: [
+          {
+            latitude: -8.05,
+            longitude: -34.9,
+            label: 'Saída de Casa <script>x</script>',
+            timestamp: '2026-12-09T11:00:00.000Z',
+          },
+          {
+            latitude: -8.07,
+            longitude: -34.92,
+            label: 'Chegada no Trabalho',
+            timestamp: '2026-12-09T11:30:00.000Z',
+          },
+        ],
+      },
+    });
+    assert.strictEqual(importRouteRes.status, 201);
+    assert.strictEqual(importRouteRes.data.importedCount, 2);
+    assert.ok(!String(importRouteRes.data.createdNodes[0].label).includes('<script'));
+    console.log(
+      '  ✔ Popup de saída/chegada, edição sanitizada, confirmação persistente e importação de rota validados.'
+    );
 
     // =========================================================================
     // 2. TESTES DE VULNERABILIDADE E SEGURANÇA
