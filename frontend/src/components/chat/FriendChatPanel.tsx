@@ -591,6 +591,7 @@ export function FriendChatPanel({
       setMessages(updatedOnline);
       setTokenWarning(response.tokenWarning ?? null);
       await saveCachedMessages(userId, updatedOnline);
+      window.dispatchEvent(new Event('respira:neural-updated'));
       scrollToBottom();
     } catch {
       await enqueueOfflineMessage({

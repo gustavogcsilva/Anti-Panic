@@ -65,6 +65,7 @@ async function runSuite() {
         nome: 'Mariana Silva',
         email: userAEmail,
         senha: 'SenhaForte123!',
+        confirmarSenha: 'SenhaForte123!',
         dataNascimento: '1998-05-14',
         captchaToken: solveInternalCaptcha(),
       },
@@ -312,14 +313,79 @@ async function runSuite() {
     assert.strictEqual(afterClearCount, 0, 'Após DELETE /api/chat/history o banco deve estar zerado para este userId');
     console.log('  ✔ Recuperação de histórico, controle de tokens e reset total validados.');
 
+    console.log('▶ [FUNCIONAL 11/12] Rotinas: criação livre, alerta no horário e confirmação no Neon...');
+    const nowRoutine = new Date();
+    const hhmmNow = `${String(nowRoutine.getHours()).padStart(2, '0')}:${String(nowRoutine.getMinutes()).padStart(2, '0')}`;
+    const createRoutineRes = await requestJson(baseUrl, '/api/routine/items', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        titulo: 'Pausa de respiração consciente',
+        categoria: 'pausa',
+        horario: hhmmNow,
+        janelaMinutos: 30,
+        diasSemana: [0, 1, 2, 3, 4, 5, 6],
+      },
+    });
+    assert.strictEqual(createRoutineRes.status, 201);
+    const createdRoutineId = createRoutineRes.data.routine.id as string;
+    assert.ok(createdRoutineId);
+
+    const listRoutinesRes = await requestJson(baseUrl, '/api/routine/items', { token: tokenA });
+    assert.strictEqual(listRoutinesRes.status, 200);
+    assert.ok(
+      listRoutinesRes.data.dueRoutines.some((r: { id: string }) => r.id === createdRoutineId),
+      'Rotina no horário atual deve aparecer em dueRoutines'
+    );
+
+    const confirmRoutineRes = await requestJson(
+      baseUrl,
+      `/api/routine/items/${createdRoutineId}/confirm`,
+      {
+        method: 'POST',
+        token: tokenA,
+        body: { status: 'CONFIRMED', nota: 'Concluída com tranquilidade' },
+      }
+    );
+    assert.strictEqual(confirmRoutineRes.status, 201);
+    assert.strictEqual(confirmRoutineRes.data.confirmation.status, 'CONFIRMED');
+    assert.ok(confirmRoutineRes.data.neuralNode?.id, 'Confirmação deve criar nó na Rede Neural 3D');
+    console.log('  ✔ Criação de rotina, alerta no horário e confirmação persistida validados.');
+
+    console.log('▶ [FUNCIONAL 12/12] Nó automático do agente com descrição minimalista e insights...');
+    const neuralGraphRes = await requestJson(baseUrl, '/api/neural/graph', { token: tokenA });
+    assert.strictEqual(neuralGraphRes.status, 200);
+    const graphNodes = neuralGraphRes.data.nodes as Array<{
+      id: string;
+      createdAt: string;
+      description?: string;
+      metadata?: Record<string, unknown>;
+    }>;
+    const agentNode = graphNodes.find((n) => n.metadata?.source === 'agent_chat');
+    assert.ok(agentNode, 'Chamar o agente deve criar/atualizar automaticamente um nó na Rede Neural 3D');
+    assert.ok(!Number.isNaN(new Date(agentNode.createdAt).getTime()), 'Nó deve conter createdAt válido');
+    assert.ok(
+      typeof agentNode.metadata?.minimalDescription === 'string' &&
+        (agentNode.metadata.minimalDescription as string).length > 5,
+      'Nó do agente deve conter descrição minimalista'
+    );
+    assert.ok(
+      typeof agentNode.metadata?.practicalInsight === 'string' &&
+        (agentNode.metadata.practicalInsight as string).length > 5,
+      'Nó do agente deve conter insight prático'
+    );
+    console.log('  ✔ Nó automático do agente com data/hora, descrição minimalista e insights validado.');
+
     // =========================================================================
     // 2. TESTES DE VULNERABILIDADE E SEGURANÇA
     // =========================================================================
     console.log('\n🔒 [SEGURANÇA 1/5] Bloqueio de acesso não autenticado a rotas privadas...');
     const unauthHistory = await requestJson(baseUrl, '/chat/history');
     const unauthReport = await requestJson(baseUrl, '/chat/report-data');
+    const unauthRoutineItems = await requestJson(baseUrl, '/api/routine/items');
     assert.strictEqual(unauthHistory.status, 401);
     assert.strictEqual(unauthReport.status, 401);
+    assert.strictEqual(unauthRoutineItems.status, 401);
     console.log('  ✔ Rotas privadas bloqueiam requisições sem JWT válido (401).');
 
     console.log('🔒 [SEGURANÇA 2/5] Prevenção contra IDOR (Isolamento entre usuários)...');
@@ -332,6 +398,7 @@ async function runSuite() {
         nome: 'Carlos Outro',
         email: userBEmail,
         senha: 'SenhaForte123!',
+        confirmarSenha: 'SenhaForte123!',
         dataNascimento: '1995-02-10',
         captchaToken: solveInternalCaptcha(),
       },

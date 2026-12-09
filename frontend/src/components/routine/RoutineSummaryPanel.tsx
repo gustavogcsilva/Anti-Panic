@@ -2,7 +2,9 @@ import {
   AlertTriangle,
   Briefcase,
   CheckCircle2,
+  ExternalLink,
   Home,
+  Info,
   Loader2,
   MapPin,
   MessageCircle,
@@ -14,7 +16,12 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../services/api';
 import type { CriticalRiskAlert, RoutineSummaryResponse } from '../../types';
+import {
+  buildNativeMapUrl,
+  NATIVE_MAPS_LIMITATION_NOTICE,
+} from '../../utils/nativeMaps';
 import { formatNodeDateTime, toSafeDisplayText } from '../neural/neuralGraphUtils';
+import { RoutineSchedulerCard } from './RoutineSchedulerCard';
 
 interface RoutineSummaryPanelProps {
   initialSummary?: RoutineSummaryResponse | null;
@@ -199,6 +206,26 @@ export function RoutineSummaryPanel({
                 {summary.baseLocations.residencia.latitude.toFixed(2)}°,{' '}
                 {summary.baseLocations.residencia.longitude.toFixed(2)}°
               </p>
+              {(() => {
+                const mapLink = buildNativeMapUrl({
+                  latitude: summary.baseLocations.residencia.latitude,
+                  longitude: summary.baseLocations.residencia.longitude,
+                  query:
+                    summary.baseLocations.residencia.addressLabel ||
+                    summary.baseLocations.residencia.name,
+                });
+                return mapLink.url ? (
+                  <a
+                    href={mapLink.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-flex items-center gap-1 rounded-lg bg-sky-600/25 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-600/40"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Abrir no mapa do celular
+                  </a>
+                ) : null;
+              })()}
             </>
           ) : (
             <p className="mt-2 text-xs text-slate-400">
@@ -230,6 +257,26 @@ export function RoutineSummaryPanel({
                 {summary.baseLocations.trabalho.latitude.toFixed(2)}°,{' '}
                 {summary.baseLocations.trabalho.longitude.toFixed(2)}°
               </p>
+              {(() => {
+                const mapLink = buildNativeMapUrl({
+                  latitude: summary.baseLocations.trabalho.latitude,
+                  longitude: summary.baseLocations.trabalho.longitude,
+                  query:
+                    summary.baseLocations.trabalho.addressLabel ||
+                    summary.baseLocations.trabalho.name,
+                });
+                return mapLink.url ? (
+                  <a
+                    href={mapLink.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-flex items-center gap-1 rounded-lg bg-sky-600/25 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-600/40"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Abrir no mapa do celular
+                  </a>
+                ) : null;
+              })()}
             </>
           ) : (
             <p className="mt-2 text-xs text-slate-400">
@@ -255,6 +302,17 @@ export function RoutineSummaryPanel({
           </p>
         </div>
       </div>
+
+      {/* Aviso breve sobre abertura no mapa nativo do celular */}
+      {(summary.baseLocations.residencia || summary.baseLocations.trabalho) && (
+        <p className="flex items-start gap-1.5 rounded-xl border border-sky-500/25 bg-sky-950/30 px-3 py-2 text-[11px] leading-snug text-slate-300">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+          <span>{NATIVE_MAPS_LIMITATION_NOTICE}</span>
+        </p>
+      )}
+
+      {/* Rotinas Programadas: Criação Livre + Confirmação na Hora */}
+      <RoutineSchedulerCard onRoutineConfirmed={onGraphUpdated} />
 
       {/* Contadores Consolidados */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">

@@ -1,9 +1,13 @@
 import { Router } from 'express';
 import { NeuralController } from '../controllers/neural.controller';
+import { RoutineItemController } from '../controllers/routineItem.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { createRateLimiter } from '../middlewares/rateLimit.middleware';
 
-export function createRoutineRouter(controller = new NeuralController()): Router {
+export function createRoutineRouter(
+  controller = new NeuralController(),
+  routineItemController = new RoutineItemController()
+): Router {
   const routineRouter = Router();
 
   const summaryLimiter = createRateLimiter({
@@ -28,6 +32,23 @@ export function createRoutineRouter(controller = new NeuralController()): Router
   );
   routineRouter.get('/scheduled-checkins', summaryLimiter, (req, res, next) =>
     controller.getScheduledCheckins(req, res, next)
+  );
+
+  // Rotinas programadas e confirmações na hora (Neon PostgreSQL)
+  routineRouter.get('/items', summaryLimiter, (req, res, next) =>
+    routineItemController.list(req, res, next)
+  );
+  routineRouter.post('/items', replyLimiter, (req, res, next) =>
+    routineItemController.create(req, res, next)
+  );
+  routineRouter.patch('/items/:id/toggle', replyLimiter, (req, res, next) =>
+    routineItemController.toggle(req, res, next)
+  );
+  routineRouter.delete('/items/:id', replyLimiter, (req, res, next) =>
+    routineItemController.remove(req, res, next)
+  );
+  routineRouter.post('/items/:id/confirm', replyLimiter, (req, res, next) =>
+    routineItemController.confirm(req, res, next)
   );
 
   return routineRouter;

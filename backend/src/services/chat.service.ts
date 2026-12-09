@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { env } from '../config/env';
 import { AppError } from '../utils/appError';
+import { AgentNeuralNodeService } from './agentNeuralNode.service';
 
 export type ChatSender = 'USER' | 'FRIEND';
 export type ChatMessageType = 'TEXT' | 'AUDIO';
@@ -265,7 +266,11 @@ function validateAudioUrl(audioUrl?: string | null): string | null {
 }
 
 export class ChatService {
-  constructor(private readonly prisma: PrismaClient) {}
+  private readonly agentNeuralNodeService: AgentNeuralNodeService;
+
+  constructor(private readonly prisma: PrismaClient) {
+    this.agentNeuralNodeService = new AgentNeuralNodeService(prisma);
+  }
 
   private async getUserAndFriendContext(userId: string): Promise<{
     firstName: string;
@@ -446,6 +451,17 @@ export class ChatService {
       },
     });
 
+    // Cria/atualiza nó automático na Rede Neural 3D ao acionar o agente em crise
+    try {
+      await this.agentNeuralNodeService.upsertAgentConversationNode(userId, {
+        friendName: context.friendName,
+        userMessageText: 'Acionamento de acolhimento imediato com o agente em crise.',
+        isCrisis: true,
+      });
+    } catch {
+      // Não interrompe o fluxo de crise
+    }
+
     return {
       friendName: context.friendName,
       message: created,
@@ -541,6 +557,18 @@ export class ChatService {
       },
     });
 
+    // 5. Cria/atualiza nó automático com descrição minimalista e insights na Rede Neural 3D
+    let neuralNode = null;
+    try {
+      neuralNode = await this.agentNeuralNodeService.upsertAgentConversationNode(userId, {
+        friendName: context.friendName,
+        userMessageText: effectiveUserText,
+        isCrisis: Boolean(input.criseRelacionada),
+      });
+    } catch {
+      // Falha secundária não bloqueia a conversa
+    }
+
     const postUsage = await this.calculateDailyTokenUsage(userId);
     const effectiveTokenWarning = replyResult.quotaExceeded
       ? 'Os tokens da IA foram esgotados no momento (limite real da API atingido). Seguimos com orientações práticas de apoio imediato.'
@@ -550,6 +578,7 @@ export class ChatService {
       friendName: context.friendName,
       userMessage,
       friendMessage,
+      neuralNode,
       tokenUsage: {
         ...postUsage.tokenUsage,
         isExhausted: replyResult.quotaExceeded,

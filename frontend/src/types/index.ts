@@ -408,3 +408,37 @@ export interface ChatReportData {
   disclaimer: string;
   days: DailyConversationReport[];
 }
+
+export type RoutineCategory =
+  | 'matinal'
+  | 'trabalho'
+  | 'pausa'
+  | 'exercicio'
+  | 'estudo'
+  | 'leitura'
+  | 'retorno'
+  | 'outro';
+
+export type RoutineConfirmationStatus = 'CONFIRMED' | 'SNOOZED' | 'SKIPPED';
+
+export interface RoutineConfirmationItem {
+  id: string;
+  status: RoutineConfirmationStatus;
+  dataReferencia: string;
+  confirmadoEm: string;
+  nota?: string | null;
+}
+
+export interface RoutineItem {
+  id: string;
+  titulo: string;
+  categoria: RoutineCategory | string;
+  horario: string; // "HH:mm"
+  janelaMinutos: number;
+  diasSemana: number[];
+  ativa: boolean;
+  lembrarAte: string | null;
+  criadoEm: string;
+  todayConfirmation: RoutineConfirmationItem | null;
+  isDueNow: boolean;
+}

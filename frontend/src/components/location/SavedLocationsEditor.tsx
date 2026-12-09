@@ -4,8 +4,10 @@ import {
   Check,
   Crosshair,
   Dumbbell,
+  ExternalLink,
   GraduationCap,
   Home,
+  Info,
   Loader2,
   MapPin,
   Plus,
@@ -22,6 +24,10 @@ import {
   type AddressSearchCandidate,
 } from '../../services/geolocation';
 import type { LocationCategory, SavedLocation } from '../../types';
+import {
+  buildNativeMapUrl,
+  NATIVE_MAPS_LIMITATION_NOTICE,
+} from '../../utils/nativeMaps';
 
 interface SavedLocationsEditorProps {
   locationPermissionEnabled: boolean;
@@ -500,18 +506,46 @@ export function SavedLocationsEditor({
                         {loc.latitude.toFixed(2)}°, {loc.longitude.toFixed(2)}°
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveLocation(loc.id)}
-                      aria-label={`Remover local ${loc.name}`}
-                      className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-950/60 hover:text-rose-300"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {(() => {
+                        const mapLink = buildNativeMapUrl({
+                          latitude: loc.latitude,
+                          longitude: loc.longitude,
+                          query: loc.addressLabel || loc.name,
+                        });
+                        return mapLink.url ? (
+                          <a
+                            href={mapLink.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Abrir no ${mapLink.appLabel}`}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-900/60"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Mapa</span>
+                          </a>
+                        ) : null;
+                      })()}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveLocation(loc.id)}
+                        aria-label={`Remover local ${loc.name}`}
+                        className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-950/60 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </li>
                 );
               })}
             </ul>
+          )}
+
+          {savedLocations.length > 0 && (
+            <p className="flex items-start gap-1.5 rounded-xl border border-sky-500/20 bg-navy-900/80 px-3 py-2 text-[10px] leading-snug text-slate-400">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <span>{NATIVE_MAPS_LIMITATION_NOTICE}</span>
+            </p>
           )}
         </div>
       )}

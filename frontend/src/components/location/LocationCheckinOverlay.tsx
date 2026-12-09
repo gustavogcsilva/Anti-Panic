@@ -4,8 +4,10 @@ import {
   Briefcase,
   CheckCircle2,
   Dumbbell,
+  ExternalLink,
   GraduationCap,
   Home,
+  Info,
   Loader2,
   MapPin,
   Send,
@@ -18,6 +20,10 @@ import { useNavigate } from 'react-router-dom';
 import { useLocationCheckin } from '../../contexts/LocationCheckinContext';
 import { api } from '../../services/api';
 import type { CriticalRiskAlert } from '../../types';
+import {
+  buildNativeMapUrl,
+  NATIVE_MAPS_LIMITATION_NOTICE,
+} from '../../utils/nativeMaps';
 import { toSafeDisplayText } from '../neural/neuralGraphUtils';
 
 function getCategoryIcon(category: string) {
@@ -185,6 +191,30 @@ export function LocationCheckinOverlay() {
                     {toSafeDisplayText(modalPrompt.addressLabel)}
                   </p>
                 )}
+                {(() => {
+                  const mapLink = buildNativeMapUrl({
+                    latitude: modalPrompt.latitude,
+                    longitude: modalPrompt.longitude,
+                    query: modalPrompt.addressLabel || modalPrompt.locationName,
+                  });
+                  return mapLink.url ? (
+                    <div className="mt-2 space-y-1">
+                      <a
+                        href={mapLink.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600/25 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-600/40"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        Abrir no mapa do celular ({mapLink.appLabel})
+                      </a>
+                      <p className="flex items-start gap-1 text-[10px] leading-snug text-slate-400">
+                        <Info className="mt-0.5 h-3 w-3 shrink-0 text-sky-400" />
+                        <span>{NATIVE_MAPS_LIMITATION_NOTICE}</span>
+                      </p>
+                    </div>
+                  ) : null;
+                })()}
               </div>
 
               <button

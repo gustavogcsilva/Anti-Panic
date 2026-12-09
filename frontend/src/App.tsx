@@ -4,6 +4,7 @@ import { ProtectedRoute, PublicOnlyRoute } from './components/auth/ProtectedRout
 import { BackendColdStartBanner } from './components/common/BackendColdStartBanner';
 import { LocationCheckinOverlay } from './components/location/LocationCheckinOverlay';
 import { OnboardingWizard } from './components/onboarding/OnboardingWizard';
+import { RoutineConfirmationOverlay } from './components/routine/RoutineConfirmationOverlay';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { LocationCheckinProvider } from './contexts/LocationCheckinContext';
 import { MusicPlayerProvider } from './contexts/MusicPlayerContext';
@@ -127,6 +128,7 @@ export function App() {
         </Routes>
           <OnboardingGate />
           <LocationCheckinOverlay />
+          <RoutineConfirmationOverlay />
           <BackendColdStartBanner />
             </LocationCheckinProvider>
           </BrowserRouter>

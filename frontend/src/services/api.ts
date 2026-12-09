@@ -16,6 +16,10 @@ import type {
   NeuralNodeType,
   OnDemandSuggestionType,
   RandomArtistTrackResponse,
+  RoutineCategory,
+  RoutineConfirmationItem,
+  RoutineConfirmationStatus,
+  RoutineItem,
   RoutineSummaryResponse,
   SavedLocation,
   ScheduledActivity,
@@ -332,6 +336,63 @@ export const api = {
   getRoutineSummary: (days = 7) =>
     request<RoutineSummaryResponse>(`/api/routine/summary?days=${encodeURIComponent(String(days))}`, {
       method: 'GET',
+    }),
+
+  getRoutineItems: () => {
+    const now = new Date();
+    const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+    const minutesOfDay = now.getHours() * 60 + now.getMinutes();
+    const params = new URLSearchParams({
+      dateKey,
+      dayOfWeek: String(now.getDay()),
+      minutesOfDay: String(minutesOfDay),
+    });
+    return request<{ routines: RoutineItem[]; dueRoutines: RoutineItem[] }>(
+      `/api/routine/items?${params.toString()}`,
+      { method: 'GET' }
+    );
+  },
+
+  createRoutineItem: (payload: {
+    titulo: string;
+    categoria: RoutineCategory;
+    horario: string;
+    janelaMinutos?: number;
+    diasSemana?: number[];
+  }) =>
+    request<{ routine: RoutineItem }>('/api/routine/items', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  toggleRoutineItem: (id: string, ativa: boolean) =>
+    request<{ routine: RoutineItem }>(`/api/routine/items/${encodeURIComponent(id)}/toggle`, {
+      method: 'PATCH',
+      body: JSON.stringify({ ativa }),
+    }),
+
+  deleteRoutineItem: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/routine/items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  confirmRoutineItem: (
+    id: string,
+    payload: {
+      status: RoutineConfirmationStatus;
+      snoozeMinutes?: number;
+      nota?: string | null;
+    }
+  ) =>
+    request<{
+      confirmation: RoutineConfirmationItem;
+      lembrarAte: string | null;
+      neuralNode: NeuralNode | null;
+    }>(`/api/routine/items/${encodeURIComponent(id)}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   submitLocationCheckin: (payload: {

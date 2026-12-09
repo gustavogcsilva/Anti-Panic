@@ -5,7 +5,9 @@ import {
   Calendar,
   CheckCircle2,
   Compass,
+  ExternalLink,
   Focus,
+  Info,
   Layers,
   List,
   MapPin,
@@ -48,16 +50,20 @@ import {
   extractNodeLocation,
   filterNodesByPeriod,
   formatNodeDateTime,
-  formatShortDate,
   getConnectedNodes,
   getEdgeRelationBadge,
   getLastSevenDayLabels,
   isNodePending,
+  toMinimalDisplayDescription,
   toSafeDisplayText,
   type FilterNodeType,
   type PositionedNeuralNode,
   type TimelinePeriod,
 } from './neuralGraphUtils';
+import {
+  buildNativeMapUrl,
+  NATIVE_MAPS_LIMITATION_NOTICE,
+} from '../../utils/nativeMaps';
 
 export interface NeuralNetwork3DProps {
   /** Dados opcionais pré-carregados (útil para previews ou testes) */
@@ -138,12 +144,24 @@ function NodeDetailsContent({
   );
 
   const safeLabel = toSafeDisplayText(node.label, 'Registro emocional');
-  const safeDescription = toSafeDisplayText(
-    node.description,
-    'Sem descrição adicional registrada para este momento.'
-  );
-  const dominantEmotion = toSafeDisplayText(node.metadata?.dominantEmotion);
+  const nodeMeta = (node.metadata ?? {}) as Record<string, unknown>;
+  const minimalDescription =
+    toMinimalDisplayDescription(nodeMeta.minimalDescription) ||
+    toMinimalDisplayDescription(node.description) ||
+    'Registro salvo na sua rede emocional.';
+  const fullDetails = toSafeDisplayText(nodeMeta.fullDetails || node.description);
+  const practicalInsight = toSafeDisplayText(nodeMeta.practicalInsight);
+  const nodeThemeLabel = toSafeDisplayText(nodeMeta.theme);
+  const dominantEmotion = toSafeDisplayText(nodeMeta.dominantEmotion);
   const nodeLocation = useMemo(() => extractNodeLocation(node), [node]);
+  const nativeMapLink = useMemo(() => {
+    if (!nodeLocation) return null;
+    return buildNativeMapUrl({
+      latitude: nodeLocation.latitude,
+      longitude: nodeLocation.longitude,
+      query: nodeLocation.addressLabel || nodeLocation.name,
+    });
+  }, [nodeLocation]);
   const pending = isNodePending(node);
 
   return (
@@ -293,28 +311,61 @@ function NodeDetailsContent({
                 : ''}
             </p>
           )}
+          {nativeMapLink?.url && (
+            <div className="mt-2.5 space-y-1.5 border-t border-emerald-500/20 pt-2">
+              <a
+                href={nativeMapLink.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="open-native-map-button"
+                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-sky-500"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                <span>Abrir no mapa do celular ({nativeMapLink.appLabel})</span>
+              </a>
+              <p className="flex items-start gap-1 text-[10px] leading-snug text-slate-400">
+                <Info className="mt-0.5 h-3 w-3 shrink-0 text-sky-400" />
+                <span>{NATIVE_MAPS_LIMITATION_NOTICE}</span>
+              </p>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Insight Preditivo */}
+      {/* Insight Preditivo / Prático */}
       <div className="rounded-xl border border-cyan-500/35 bg-cyan-950/35 p-3">
         <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
           <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          Insight Preditivo
+          Insight Prático &amp; Preditivo
         </div>
+        {nodeThemeLabel && (
+          <p className="mt-1 text-[11px] font-semibold text-cyan-200">
+            Tema: {nodeThemeLabel}
+          </p>
+        )}
         <p className="mt-1 break-words text-xs leading-relaxed text-slate-200">
-          {insight}
+          {practicalInsight || insight}
         </p>
       </div>
 
-      {/* Descrição / Contexto */}
+      {/* Descrição Minimalista + Detalhes Completos */}
       <div>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-          Contexto
+          Resumo Minimalista
         </h4>
-        <p className="mt-1 break-words text-xs leading-relaxed text-slate-300">
-          {safeDescription}
+        <p className="mt-1 break-words text-xs font-medium leading-relaxed text-slate-100">
+          {minimalDescription}
         </p>
+        {fullDetails && fullDetails !== minimalDescription && (
+          <details className="mt-1.5">
+            <summary className="cursor-pointer text-[11px] font-semibold text-cyan-300 hover:underline">
+              Ver detalhes completos
+            </summary>
+            <p className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-navy-600/80 bg-navy-950/60 p-2 text-[11px] leading-relaxed text-slate-300">
+              {fullDetails}
+            </p>
+          </details>
+        )}
       </div>
 
       {/* Conexões navegáveis */}
@@ -1360,6 +1411,9 @@ export function NeuralNetwork3D({
                           <span>({pending ? `${pill.subLabel} • Previsto` : pill.subLabel})</span>
                           {loc && <MapPin className="h-2.5 w-2.5 text-emerald-300" />}
                         </div>
+                        <div className="mt-0.5 text-[9px] font-semibold text-slate-300/90">
+                          {formatNodeDateTime(node.createdAt)}
+                        </div>
                       </button>
                     );
                   })}
@@ -1423,29 +1477,47 @@ export function NeuralNetwork3D({
                   </button>
                 </div>
 
-                {/* Tooltip de hover em React JSX puro (100% imune a XSS) */}
+                {/* Tooltip de hover em React JSX puro (100% imune a XSS) com data, hora e descrição minimalista */}
                 {hoverTooltip && (
                   <div
                     role="tooltip"
                     data-testid="neural-3d-tooltip"
-                    className="pointer-events-none absolute z-30 max-w-[225px] rounded-xl border border-cyan-500/40 bg-[#050D1E]/95 px-3 py-2 text-left text-white shadow-2xl backdrop-blur-md"
+                    className="pointer-events-none absolute z-30 max-w-[250px] rounded-xl border border-cyan-500/40 bg-[#050D1E]/95 px-3 py-2.5 text-left text-white shadow-2xl backdrop-blur-md"
                     style={{ left: hoverTooltip.x, top: hoverTooltip.y }}
                   >
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                      {NODE_CATEGORY_THEMES[hoverTooltip.node.type].label}
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                        {NODE_CATEGORY_THEMES[hoverTooltip.node.type].label}
+                      </p>
+                    </div>
+                    <p className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-slate-200">
+                      <Calendar className="h-3 w-3 shrink-0 text-cyan-300" />
+                      {formatNodeDateTime(hoverTooltip.node.createdAt)}
                     </p>
-                    <p className="mt-0.5 truncate text-xs font-semibold">
+                    <p className="mt-1 truncate text-xs font-bold text-white">
                       {toSafeDisplayText(hoverTooltip.node.label)}
                     </p>
+                    {Boolean(
+                      hoverTooltip.node.description ||
+                        (hoverTooltip.node.metadata as Record<string, unknown> | undefined)
+                          ?.minimalDescription
+                    ) && (
+                      <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-300">
+                        {toMinimalDisplayDescription(
+                          (hoverTooltip.node.metadata as Record<string, unknown> | undefined)
+                            ?.minimalDescription || hoverTooltip.node.description,
+                          13
+                        )}
+                      </p>
+                    )}
                     {extractNodeLocation(hoverTooltip.node) && (
                       <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-emerald-300">
                         <MapPin className="h-3 w-3 shrink-0" />
                         {extractNodeLocation(hoverTooltip.node)?.name}
                       </p>
                     )}
-                    <p className="mt-0.5 text-[10px] text-slate-300">
-                      Intensidade {hoverTooltip.node.intensity}/10 •{' '}
-                      {formatShortDate(hoverTooltip.node.createdAt)}
+                    <p className="mt-1 text-[10px] text-slate-400">
+                      Intensidade {hoverTooltip.node.intensity}/10
                     </p>
                   </div>
                 )}

@@ -172,6 +172,26 @@ ALTER TABLE "user_profiles"
 ALTER TABLE "user_profiles"
     ADD COLUMN IF NOT EXISTS "presence_state" JSONB NOT NULL DEFAULT '{}'::jsonb;
 
+DO $$
+DECLARE
+    has_created_at BOOLEAN;
+    row_count INTEGER;
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'neural_nodes') THEN
+        SELECT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'neural_nodes' AND column_name = 'created_at'
+        ) INTO has_created_at;
+
+        IF NOT has_created_at THEN
+            EXECUTE 'SELECT COUNT(*) FROM "neural_nodes"' INTO row_count;
+            IF row_count = 0 THEN
+                DROP TABLE "neural_nodes";
+            END IF;
+        END IF;
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS "neural_nodes" (
     "id" UUID NOT NULL,
     "user_id" UUID NOT NULL,
@@ -287,6 +307,64 @@ BEGIN
     ) THEN
         ALTER TABLE "scheduled_checkins"
             ADD CONSTRAINT "scheduled_checkins_user_id_fkey"
+            FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+END $$;
+
+-- Rotinas Programadas e Confirmações na Hora
+CREATE TABLE IF NOT EXISTS "routines" (
+    "id" UUID NOT NULL,
+    "user_id" UUID NOT NULL,
+    "titulo" VARCHAR(120) NOT NULL,
+    "categoria" VARCHAR(40) NOT NULL DEFAULT 'outro',
+    "horario" VARCHAR(5) NOT NULL,
+    "janela_minutos" INTEGER NOT NULL DEFAULT 30,
+    "dias_semana" INTEGER[] DEFAULT ARRAY[0,1,2,3,4,5,6]::INTEGER[],
+    "ativa" BOOLEAN NOT NULL DEFAULT true,
+    "lembrar_ate" TIMESTAMP(3),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "routines_pkey" PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "routine_confirmations" (
+    "id" UUID NOT NULL,
+    "routine_id" UUID NOT NULL,
+    "user_id" UUID NOT NULL,
+    "status" VARCHAR(20) NOT NULL,
+    "data_referencia" VARCHAR(10) NOT NULL,
+    "confirmado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "nota" VARCHAR(240),
+    CONSTRAINT "routine_confirmations_pkey" PRIMARY KEY ("id")
+);
+
+CREATE INDEX IF NOT EXISTS "routines_user_id_ativa_idx" ON "routines"("user_id", "ativa");
+CREATE INDEX IF NOT EXISTS "routine_confirmations_user_id_confirmado_em_idx" ON "routine_confirmations"("user_id", "confirmado_em" DESC);
+CREATE INDEX IF NOT EXISTS "routine_confirmations_routine_id_data_referencia_idx" ON "routine_confirmations"("routine_id", "data_referencia");
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'routines_user_id_fkey'
+    ) THEN
+        ALTER TABLE "routines"
+            ADD CONSTRAINT "routines_user_id_fkey"
+            FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'routine_confirmations_routine_id_fkey'
+    ) THEN
+        ALTER TABLE "routine_confirmations"
+            ADD CONSTRAINT "routine_confirmations_routine_id_fkey"
+            FOREIGN KEY ("routine_id") REFERENCES "routines"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'routine_confirmations_user_id_fkey'
+    ) THEN
+        ALTER TABLE "routine_confirmations"
+            ADD CONSTRAINT "routine_confirmations_user_id_fkey"
             FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
     END IF;
 END $$;

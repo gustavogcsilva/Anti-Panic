@@ -177,7 +177,19 @@ export function toSafeDisplayText(value: unknown, fallback = ''): string {
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim() || fallback;
 }
 
-export function extractNodeLocation(node: NeuralNode): NodeLocationMetadata | null {
+export function toMinimalDisplayDescription(raw: unknown, maxWords = 13): string {
+  const cleaned = toSafeDisplayText(raw, '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0] || cleaned;
+  const words = firstSentence.split(' ').filter(Boolean);
+  if (words.length <= maxWords) return firstSentence;
+  return `${words.slice(0, maxWords).join(' ').replace(/[,;:-]+$/, '')}...`;
+}
+
+export function extractNodeLocation(node: NeuralNode): (NodeLocationMetadata & {
+  latitude?: number;
+  longitude?: number;
+}) | null {
   const meta = node.metadata;
   if (!meta || typeof meta !== 'object') return null;
   const rawLoc = (meta as Record<string, unknown>).location;
@@ -198,6 +210,23 @@ export function extractNodeLocation(node: NeuralNode): NodeLocationMetadata | nu
       ? Math.round(loc.distanceMeters)
       : undefined;
 
+  let latitude =
+    typeof loc.latitude === 'number' && Number.isFinite(loc.latitude) ? loc.latitude : undefined;
+  let longitude =
+    typeof loc.longitude === 'number' && Number.isFinite(loc.longitude) ? loc.longitude : undefined;
+
+  if ((latitude === undefined || longitude === undefined) && approxCoords) {
+    const match = approxCoords.match(/(-?\d+(?:\.\d+)?)\s*°?\s*,\s*(-?\d+(?:\.\d+)?)/);
+    if (match) {
+      const parsedLat = Number(match[1]);
+      const parsedLng = Number(match[2]);
+      if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng)) {
+        latitude = parsedLat;
+        longitude = parsedLng;
+      }
+    }
+  }
+
   return {
     locationId: toSafeDisplayText(loc.locationId) || undefined,
     name,
@@ -205,19 +234,24 @@ export function extractNodeLocation(node: NeuralNode): NodeLocationMetadata | nu
     approxCoords,
     confirmedBy,
     distanceMeters,
+    latitude,
+    longitude,
   };
 }
 
 export function formatNodeDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return 'Data indisponível';
-  return new Intl.DateTimeFormat('pt-BR', {
+  const datePart = new Intl.DateTimeFormat('pt-BR', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
+  }).format(date);
+  const timePart = new Intl.DateTimeFormat('pt-BR', {
     hour: '2-digit',
     minute: '2-digit',
   }).format(date);
+  return `${datePart} • ${timePart}`;
 }
 
 export function formatShortDate(iso: string): string {
