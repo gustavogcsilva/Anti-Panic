@@ -446,7 +446,7 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     );
 
     expect(screen.getByText(/Análise Preditiva IA:/i)).toBeInTheDocument();
-    expect(screen.getByText(/WhatsApp Proativo:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Check-in por Localização:/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Sincronizar Rotina/i }));
     await waitFor(() => {

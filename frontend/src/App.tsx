@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/ProtectedRoute';
 import { BackendColdStartBanner } from './components/common/BackendColdStartBanner';
+import { LocationCheckinOverlay } from './components/location/LocationCheckinOverlay';
 import { OnboardingWizard } from './components/onboarding/OnboardingWizard';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { LocationCheckinProvider } from './contexts/LocationCheckinContext';
 import { MusicPlayerProvider } from './contexts/MusicPlayerContext';
 import { ThemeProvider } from './contexts/ThemeContext';
-import { useGeofenceSync } from './hooks/useGeofenceSync';
 import { ForgotPassword } from './pages/ForgotPassword';
 import { Chat } from './pages/Chat';
 import { Home } from './pages/Home';
@@ -19,8 +20,6 @@ import { ResetPassword } from './pages/ResetPassword';
 function OnboardingGate() {
   const { isAuthenticated, isLoading, onboardingCompleted, user } = useAuth();
   const [dismissedForUserId, setDismissedForUserId] = useState<string | null>(null);
-
-  useGeofenceSync();
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -50,6 +49,7 @@ export function App() {
       <ThemeProvider>
         <MusicPlayerProvider>
           <BrowserRouter>
+            <LocationCheckinProvider>
         <Routes>
           <Route
             path="/login"
@@ -126,7 +126,9 @@ export function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
           <OnboardingGate />
+          <LocationCheckinOverlay />
           <BackendColdStartBanner />
+            </LocationCheckinProvider>
           </BrowserRouter>
         </MusicPlayerProvider>
       </ThemeProvider>

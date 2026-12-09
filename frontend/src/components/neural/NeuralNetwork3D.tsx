@@ -9,7 +9,6 @@ import {
   Layers,
   List,
   MapPin,
-  MessageCircle,
   MessageCircleHeart,
   Minus,
   Plus,
@@ -420,6 +419,11 @@ export function NeuralNetwork3D({
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [isSyncingRoutine, setIsSyncingRoutine] = useState<boolean>(false);
   const [isConfirmingNode, setIsConfirmingNode] = useState<boolean>(false);
+  const [liveFocusNodeId, setLiveFocusNodeId] = useState<string | undefined>(focusNodeId);
+
+  useEffect(() => {
+    setLiveFocusNodeId(focusNodeId);
+  }, [focusNodeId]);
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const nodeLabelElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -471,6 +475,20 @@ export function NeuralNetwork3D({
     if (!initialData) {
       void loadGraph();
     }
+  }, [initialData, loadGraph]);
+
+  // Atualiza automaticamente a Rede Neural 3D quando o popup In-App registra um novo relato
+  useEffect(() => {
+    if (initialData) return;
+    const handleNeuralUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{ focusNodeId?: string }>;
+      if (custom.detail?.focusNodeId) {
+        setLiveFocusNodeId(custom.detail.focusNodeId);
+      }
+      void loadGraph();
+    };
+    window.addEventListener('respira:neural-updated', handleNeuralUpdated);
+    return () => window.removeEventListener('respira:neural-updated', handleNeuralUpdated);
   }, [initialData, loadGraph]);
 
   const handleSyncRoutineNow = useCallback(async () => {
@@ -547,10 +565,11 @@ export function NeuralNetwork3D({
     positionedNodesRef.current = positionedNodes;
   }, [positionedNodes]);
 
-  // Foco automático seguro via deep link (?focusNodeId=<id>) — apenas se o nó pertencer ao usuário autenticado
+  // Foco automático seguro via deep link (?focusNodeId=<id>) ou evento em tempo real — apenas se o nó pertencer ao usuário autenticado
+  const activeFocusNodeId = liveFocusNodeId ?? focusNodeId;
   useEffect(() => {
-    if (!focusNodeId || allNodes.length === 0) return;
-    const match = allNodes.find((n) => n.id === focusNodeId);
+    if (!activeFocusNodeId || allNodes.length === 0) return;
+    const match = allNodes.find((n) => n.id === activeFocusNodeId);
     if (!match) return;
     setSelectedNodeId(match.id);
     const idx = visibleNodes.findIndex((n) => n.id === match.id);
@@ -565,7 +584,7 @@ export function NeuralNetwork3D({
         lookAt: new THREE.Vector3(target.x, target.y, target.z),
       };
     }
-  }, [focusNodeId, allNodes, visibleNodes]);
+  }, [activeFocusNodeId, allNodes, visibleNodes]);
 
   // Em telas desktop, pré-seleciona o nó principal de solução/hábito se nenhum estiver selecionado ainda
   useEffect(() => {
@@ -1223,9 +1242,9 @@ export function NeuralNetwork3D({
               <strong className="font-bold text-emerald-400">Ativa</strong>
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-[#0A1F2A]/90 px-3 py-1 text-[11px] font-medium text-slate-200">
-              <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
-              <span>WhatsApp Proativo:</span>
-              <strong className="font-bold text-emerald-400">Conectado</strong>
+              <MapPin className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Check-in por Localização:</span>
+              <strong className="font-bold text-emerald-400">Ativo</strong>
             </span>
           </div>
 

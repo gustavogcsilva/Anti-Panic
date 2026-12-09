@@ -8,7 +8,6 @@ import { onboardingRouter } from './onboarding.routes';
 import { panicLogRouter } from './panicLog.routes';
 import { preferencesRouter } from './preferences.routes';
 import { routineRouter } from './routine.routes';
-import { whatsappRouter } from './whatsapp.routes';
 
 const router = Router();
 
@@ -31,6 +30,5 @@ router.use('/api/onboarding', onboardingRouter);
 router.use('/api/users/onboarding', onboardingRouter);
 router.use('/api/neural', neuralRouter);
 router.use('/api/routine', routineRouter);
-router.use('/api/whatsapp', whatsappRouter);
 
 export { router };

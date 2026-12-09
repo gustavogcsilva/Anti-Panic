@@ -1,11 +1,13 @@
 import {
+  BellRing,
   Briefcase,
   Check,
   Crosshair,
+  Dumbbell,
+  GraduationCap,
   Home,
   Loader2,
   MapPin,
-  MessageCircle,
   Plus,
   Search,
   ShieldCheck,
@@ -13,6 +15,8 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import {
+  isBrowserNotificationSupported,
+  requestBrowserNotificationPermission,
   requestCurrentPosition,
   searchAddressCoordinates,
   type AddressSearchCandidate,
@@ -24,8 +28,6 @@ interface SavedLocationsEditorProps {
   onTogglePermission: (enabled: boolean) => void;
   savedLocations: SavedLocation[];
   onChangeLocations: (next: SavedLocation[]) => void;
-  whatsappPhone?: string;
-  onChangeWhatsappPhone?: (phone: string) => void;
   suggestedActivity?: string;
 }
 
@@ -39,12 +41,16 @@ const CATEGORY_OPTIONS: Array<{
 }> = [
   { value: 'RESIDENCIA', label: 'Residência', defaultName: 'Minha Residência', icon: Home },
   { value: 'TRABALHO', label: 'Trabalho', defaultName: 'Meu Trabalho', icon: Briefcase },
-  { value: 'OUTRO', label: 'Outro Local', defaultName: '', icon: MapPin },
+  { value: 'FACULDADE', label: 'Faculdade', defaultName: 'Faculdade / Curso', icon: GraduationCap },
+  { value: 'ACADEMIA', label: 'Academia', defaultName: 'Academia', icon: Dumbbell },
+  { value: 'OUTRO', label: 'Outro', defaultName: '', icon: MapPin },
 ];
 
 const CATEGORY_BADGES: Record<LocationCategory, string> = {
   RESIDENCIA: 'Residência',
   TRABALHO: 'Trabalho',
+  FACULDADE: 'Faculdade/Curso',
+  ACADEMIA: 'Academia',
   OUTRO: 'Local de Rotina',
 };
 
@@ -53,8 +59,6 @@ export function SavedLocationsEditor({
   onTogglePermission,
   savedLocations,
   onChangeLocations,
-  whatsappPhone = '',
-  onChangeWhatsappPhone,
   suggestedActivity,
 }: SavedLocationsEditorProps) {
   const [category, setCategory] = useState<LocationCategory>('RESIDENCIA');
@@ -65,6 +69,9 @@ export function SavedLocationsEditor({
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [radiusMeters, setRadiusMeters] = useState<number>(150);
+  const [notifStatus, setNotifStatus] = useState<string>(
+    isBrowserNotificationSupported() ? Notification.permission : 'unsupported'
+  );
 
   const [isLocating, setIsLocating] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
@@ -221,12 +228,13 @@ export function SavedLocationsEditor({
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-calm-300">
             <MapPin className="h-3.5 w-3.5" />
-            Locais Base (Residência &amp; Trabalho) + Check-in WhatsApp
+            Locais Base &amp; Check-in Inteligente no App
           </div>
           <p className="text-xs leading-relaxed text-slate-300">
-            Cadastre sua <strong>Residência</strong>, <strong>Trabalho</strong> e outros locais
-            (como academia). Ao voltar para casa após uma saída externa, o Respira envia um
-            check-in acolhedor no WhatsApp perguntando se chegou bem.
+            Cadastre sua <strong>Residência</strong>, <strong>Trabalho</strong>,{' '}
+            <strong>Faculdade/Curso</strong> e <strong>Academia</strong>. Ao detectar mudanças de
+            local ou visitas a restaurantes/parques, o Respira exibe uma notificação acolhedora no
+            próprio app para você registrar como foi na Rede Neural 3D.
           </p>
         </div>
 
@@ -284,8 +292,8 @@ export function SavedLocationsEditor({
 
       {locationPermissionEnabled && (
         <div className="space-y-2.5 pt-1">
-          {/* Seletor de categoria: Residência | Trabalho | Outro Local */}
-          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Tipo de local">
+          {/* Seletor de categoria: Residência | Trabalho | Faculdade | Academia | Outro */}
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5" role="group" aria-label="Tipo de local">
             {CATEGORY_OPTIONS.map(({ value, label, icon: Icon }) => {
               const active = category === value;
               return (
@@ -317,34 +325,43 @@ export function SavedLocationsEditor({
                   ? 'Rótulo (ex: Minha Residência)'
                   : category === 'TRABALHO'
                     ? 'Rótulo (ex: Escritório / Trabalho)'
-                    : 'Nome do local (ex: Academia)'
+                    : category === 'FACULDADE'
+                      ? 'Rótulo (ex: Faculdade / Curso)'
+                      : category === 'ACADEMIA'
+                        ? 'Rótulo (ex: Minha Academia)'
+                        : 'Nome do local (ex: Parque, Clínica)'
               }
               maxLength={100}
               className="rounded-xl border border-navy-600 bg-navy-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-400 focus:border-calm-400 focus:outline-none"
             />
-            {category === 'OUTRO' ? (
+            {category !== 'RESIDENCIA' && category !== 'TRABALHO' ? (
               <input
                 type="text"
                 value={activity}
                 onChange={(e) => setActivity(e.target.value)}
-                placeholder="Atividade vinculada (ex: Treino)"
+                placeholder="Atividade vinculada (ex: Treino, Aula)"
                 maxLength={120}
                 className="rounded-xl border border-navy-600 bg-navy-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-400 focus:border-calm-400 focus:outline-none"
               />
             ) : (
-              onChangeWhatsappPhone && (
-                <div className="flex items-center gap-1.5 rounded-xl border border-navy-600 bg-navy-900 px-3 py-2">
-                  <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                  <input
-                    type="tel"
-                    value={whatsappPhone}
-                    onChange={(e) => onChangeWhatsappPhone(e.target.value)}
-                    placeholder="WhatsApp p/ check-in (opcional)"
-                    maxLength={32}
-                    aria-label="Telefone WhatsApp para check-in pós-chegada"
-                    className="w-full bg-transparent text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                  />
-                </div>
+              isBrowserNotificationSupported() && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const perm = await requestBrowserNotificationPermission();
+                    setNotifStatus(perm);
+                  }}
+                  className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    notifStatus === 'granted'
+                      ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-300'
+                      : 'border-cyan-500/40 bg-navy-900 text-cyan-200 hover:bg-navy-800'
+                  }`}
+                >
+                  <BellRing className="h-3.5 w-3.5 shrink-0" />
+                  {notifStatus === 'granted'
+                    ? 'Notificações do navegador ativas'
+                    : 'Ativar alertas do navegador'}
+                </button>
               )
             )}
           </div>

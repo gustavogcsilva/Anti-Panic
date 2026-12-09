@@ -20,7 +20,7 @@ const scheduledActivitySchema = z
 const savedLocationSchema = z
   .object({
     id: z.string().trim().min(1).max(64),
-    category: z.enum(['RESIDENCIA', 'TRABALHO', 'OUTRO']).default('OUTRO'),
+    category: z.enum(['RESIDENCIA', 'TRABALHO', 'FACULDADE', 'ACADEMIA', 'OUTRO']).default('OUTRO'),
     name: z.string().trim().min(1, 'Informe o nome do local.').max(100),
     activity: z.string().trim().max(120).optional(),
     latitude: z

@@ -24,7 +24,9 @@ interface RoutineSummaryPanelProps {
 const ZONE_LABELS: Record<string, string> = {
   RESIDENCIA: 'Na Residência',
   TRABALHO: 'No Trabalho',
-  EXTERNAL: 'Fora de Casa (Saída Externa)',
+  FACULDADE: 'Na Faculdade / Curso',
+  ACADEMIA: 'Na Academia',
+  EXTERNAL: 'Fora de Casa (Local Externo)',
   UNKNOWN: 'Aguardando primeiro check-in GPS',
 };
 
@@ -72,21 +74,26 @@ export function RoutineSummaryPanel({
     setCriticalAlert(null);
 
     try {
-      const result = await api.sendWhatsappReply({
-        messageText: replyText.trim(),
-        ...(externalContext.trim()
-          ? { externalContextLabel: externalContext.trim() }
-          : {}),
-        sourceChannel: 'APP',
+      const result = await api.submitLocationCheckin({
+        locationName: externalContext.trim() || 'Check-in da Rotina',
+        locationCategory: 'OUTRO',
+        triggerType: 'MANUAL',
+        text: replyText.trim(),
+        timestamp: new Date().toISOString(),
       });
       setReplyText('');
       setReplyFeedback(
         result.sessionSummary ||
-          'Check-in pós-chegada processado e registrado na sua Rede Neural.'
+          'Relato processado e registrado na sua Rede Neural 3D.'
       );
       if (result.criticalRisk && result.criticalAlert) {
         setCriticalAlert(result.criticalAlert);
       }
+      window.dispatchEvent(
+        new CustomEvent('respira:neural-updated', {
+          detail: { focusNodeId: result.focusedNodeId },
+        })
+      );
       await loadSummary(days);
       onGraphUpdated?.();
     } catch {
@@ -234,7 +241,7 @@ export function RoutineSummaryPanel({
         <div className="rounded-2xl border border-[#1A3360] bg-[#09162E] p-4">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-300">
             <MapPin className="h-4 w-4" />
-            Presença &amp; WhatsApp Proativo
+            Presença &amp; Check-in no App
           </span>
           <p className="mt-2 text-sm font-bold text-white">
             {ZONE_LABELS[summary.presenceState.lastZone] ?? 'Indefinido'}
@@ -244,7 +251,7 @@ export function RoutineSummaryPanel({
               ? `Última chegada em casa: ${formatNodeDateTime(
                   summary.presenceState.lastArrivalHomeAt
                 )}`
-              : 'Ao voltar para casa após uma saída, o check-in no WhatsApp será agendado.'}
+              : 'Ao mudar de local ou voltar para casa, o Respira exibe uma notificação acolhedora no app.'}
           </p>
         </div>
       </div>
@@ -278,11 +285,11 @@ export function RoutineSummaryPanel({
       >
         <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
           <MessageCircle className="h-4 w-4" />
-          Responder Check-in Pós-Chegada (WhatsApp / App)
+          Registrar Check-in de Local ou Momento (In-App)
         </div>
         <p className="text-xs text-slate-300">
-          Chegou bem em casa? Conte como foi sua saída ou encontro — o Respira processa sua
-          resposta com proteção contra injeção e atualiza sua Rede Neural automaticamente.
+          Quer contar como foi seu dia no trabalho, na academia ou em um restaurante? O Respira
+          processa seu relato e atualiza sua Rede Neural 3D automaticamente.
         </p>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { sanitizePlainText } from './sanitize';
 
-export type LocationCategory = 'RESIDENCIA' | 'TRABALHO' | 'OUTRO';
+export type LocationCategory = 'RESIDENCIA' | 'TRABALHO' | 'FACULDADE' | 'ACADEMIA' | 'OUTRO';
 
 export interface SavedLocation {
   id: string;
@@ -14,28 +14,42 @@ export interface SavedLocation {
   addressLabel?: string;
 }
 
-export type PresenceZone = 'RESIDENCIA' | 'TRABALHO' | 'EXTERNAL' | 'UNKNOWN';
+export type PresenceZone =
+  | 'RESIDENCIA'
+  | 'TRABALHO'
+  | 'FACULDADE'
+  | 'ACADEMIA'
+  | 'EXTERNAL'
+  | 'UNKNOWN';
 
 export interface UserPresenceState {
   lastZone: PresenceZone;
   leftHomeAt: string | null;
   lastExternalLabel: string | null;
+  lastExternalCategory: string | null;
   lastExternalCoords: string | null;
   lastArrivalHomeAt: string | null;
   lastProactiveWhatsappAt: string | null;
   pendingCheckinScheduledFor: string | null;
   lastProactiveMessagePreview: string | null;
+  lastInAppPromptAt: string | null;
+  lastInAppPromptKey: string | null;
+  promptCooldowns: Record<string, string>;
 }
 
 const VALID_CATEGORIES: ReadonlySet<LocationCategory> = new Set([
   'RESIDENCIA',
   'TRABALHO',
+  'FACULDADE',
+  'ACADEMIA',
   'OUTRO',
 ]);
 
 const VALID_ZONES: ReadonlySet<PresenceZone> = new Set([
   'RESIDENCIA',
   'TRABALHO',
+  'FACULDADE',
+  'ACADEMIA',
   'EXTERNAL',
   'UNKNOWN',
 ]);
@@ -98,11 +112,15 @@ export function normalizePresenceState(raw: unknown): UserPresenceState {
       lastZone: 'UNKNOWN',
       leftHomeAt: null,
       lastExternalLabel: null,
+      lastExternalCategory: null,
       lastExternalCoords: null,
       lastArrivalHomeAt: null,
       lastProactiveWhatsappAt: null,
       pendingCheckinScheduledFor: null,
       lastProactiveMessagePreview: null,
+      lastInAppPromptAt: null,
+      lastInAppPromptKey: null,
+      promptCooldowns: {},
     };
   }
 
@@ -116,12 +134,28 @@ export function normalizePresenceState(raw: unknown): UserPresenceState {
   const asIsoOrNull = (val: unknown): string | null =>
     typeof val === 'string' && !Number.isNaN(new Date(val).getTime()) ? val : null;
 
+  const promptCooldowns: Record<string, string> = {};
+  if (record.promptCooldowns && typeof record.promptCooldowns === 'object') {
+    const entries = Object.entries(record.promptCooldowns as Record<string, unknown>).slice(0, 40);
+    for (const [k, v] of entries) {
+      const cleanKey = sanitizePlainText(k, 80).toLowerCase();
+      const iso = asIsoOrNull(v);
+      if (cleanKey && iso) {
+        promptCooldowns[cleanKey] = iso;
+      }
+    }
+  }
+
   return {
     lastZone,
     leftHomeAt: asIsoOrNull(record.leftHomeAt),
     lastExternalLabel:
       typeof record.lastExternalLabel === 'string'
         ? sanitizePlainText(record.lastExternalLabel, 140) || null
+        : null,
+    lastExternalCategory:
+      typeof record.lastExternalCategory === 'string'
+        ? sanitizePlainText(record.lastExternalCategory, 60) || null
         : null,
     lastExternalCoords:
       typeof record.lastExternalCoords === 'string'
@@ -134,6 +168,118 @@ export function normalizePresenceState(raw: unknown): UserPresenceState {
       typeof record.lastProactiveMessagePreview === 'string'
         ? sanitizePlainText(record.lastProactiveMessagePreview, 360) || null
         : null,
+    lastInAppPromptAt: asIsoOrNull(record.lastInAppPromptAt),
+    lastInAppPromptKey:
+      typeof record.lastInAppPromptKey === 'string'
+        ? sanitizePlainText(record.lastInAppPromptKey, 80) || null
+        : null,
+    promptCooldowns,
+  };
+}
+
+export function buildPromptLocationKey(triggerType: string, locationName: string): string {
+  const base = sanitizePlainText(`${triggerType}:${locationName}`, 80)
+    .toLowerCase()
+    .replace(/\s+/g, '_');
+  return base || 'unknown_location';
+}
+
+export function isPromptInCooldown(
+  cooldowns: Record<string, string> | undefined,
+  locationKey: string,
+  referenceDate: Date = new Date(),
+  cooldownMinutes = 90
+): boolean {
+  if (!cooldowns) return false;
+  const lastIso = cooldowns[locationKey.toLowerCase()];
+  if (!lastIso) return false;
+  const lastTime = new Date(lastIso).getTime();
+  if (Number.isNaN(lastTime)) return false;
+  return referenceDate.getTime() - lastTime < cooldownMinutes * 60 * 1000;
+}
+
+export function recordPromptCooldown(
+  cooldowns: Record<string, string> | undefined,
+  locationKey: string,
+  referenceDate: Date = new Date()
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  const cutoffMs = referenceDate.getTime() - 24 * 60 * 60 * 1000;
+  if (cooldowns) {
+    for (const [k, v] of Object.entries(cooldowns)) {
+      const ts = new Date(v).getTime();
+      if (!Number.isNaN(ts) && ts >= cutoffMs) {
+        next[k] = v;
+      }
+    }
+  }
+  next[locationKey.toLowerCase()] = referenceDate.toISOString();
+  return next;
+}
+
+export type InAppPromptTriggerType =
+  | 'RETURN_HOME_FROM_WORK'
+  | 'RETURN_HOME_FROM_OUTING'
+  | 'POI_VISIT'
+  | 'SAVED_LOCATION';
+
+export function buildContextualLocationQuestion(params: {
+  triggerType: InAppPromptTriggerType;
+  locationName: string;
+  locationCategory?: string | null;
+}): { title: string; question: string } {
+  const cleanName = sanitizePlainText(params.locationName, 100) || 'esse local';
+  const cat = (params.locationCategory ?? '').toUpperCase();
+
+  if (params.triggerType === 'RETURN_HOME_FROM_WORK') {
+    return {
+      title: 'Chegada em casa após o trabalho',
+      question: `Vi que você saiu de ${cleanName} e chegou em casa. Como foi o seu dia no trabalho?`,
+    };
+  }
+
+  if (params.triggerType === 'RETURN_HOME_FROM_OUTING') {
+    if (cat === 'FACULDADE') {
+      return {
+        title: 'Chegada em casa após os estudos',
+        question: `Vi que você saiu de ${cleanName} e chegou em casa. Como foi na faculdade/curso hoje?`,
+      };
+    }
+    if (cat === 'ACADEMIA') {
+      return {
+        title: 'Chegada em casa após o treino',
+        question: `Vi que você voltou de ${cleanName} para casa. Como você se sentiu depois do treino?`,
+      };
+    }
+    return {
+      title: 'Chegada em casa',
+      question: `Vi que você estava em ${cleanName} e chegou em casa. Quer me contar como foi?`,
+    };
+  }
+
+  if (params.triggerType === 'SAVED_LOCATION') {
+    if (cat === 'ACADEMIA') {
+      return {
+        title: `Check-in em ${cleanName}`,
+        question: `Vi que você esteve em ${cleanName}. Como foi o treino e como você está se sentindo?`,
+      };
+    }
+    if (cat === 'FACULDADE') {
+      return {
+        title: `Check-in em ${cleanName}`,
+        question: `Vi que você esteve em ${cleanName}. Como estão sendo as aulas/estudos hoje?`,
+      };
+    }
+    return {
+      title: `Check-in em ${cleanName}`,
+      question: `Vi que você esteve em ${cleanName}. Quer me contar como foi esse momento?`,
+    };
+  }
+
+  // POI_VISIT (restaurante, café, parque, shopping, clínica, etc.)
+  return {
+    title: `Passagem por ${cleanName}`,
+    question: `Vi que você estava em ${cleanName}. Quer me contar como foi?`,
   };
 }
 
@@ -158,7 +304,11 @@ export function normalizeSavedLocations(raw: unknown): SavedLocation[] {
         ? 'Residência'
         : category === 'TRABALHO'
           ? 'Trabalho'
-          : '';
+          : category === 'FACULDADE'
+            ? 'Faculdade / Curso'
+            : category === 'ACADEMIA'
+              ? 'Academia'
+              : '';
     const name =
       typeof record.name === 'string' && record.name.trim().length > 0
         ? sanitizePlainText(record.name, 100)

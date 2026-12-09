@@ -3,9 +3,12 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LocationCheckinOverlay } from '../components/location/LocationCheckinOverlay';
 import { SavedLocationsEditor } from '../components/location/SavedLocationsEditor';
 import { RoutineSummaryPanel } from '../components/routine/RoutineSummaryPanel';
-import { api } from '../services/api';
+import { AuthProvider, useAuth } from '../contexts/AuthContext';
+import { LocationCheckinProvider } from '../contexts/LocationCheckinContext';
+import { AUTH_TOKEN_STORAGE_KEY, api } from '../services/api';
 import type { RoutineSummaryResponse, SavedLocation } from '../types';
 
 afterEach(() => {
@@ -148,7 +151,7 @@ describe('SavedLocationsEditor & RoutineSummaryPanel', () => {
     const summary = buildSampleSummary();
     summary.externalOutings[0].originLabel = '<script>alert(1)</script>Restaurante Seguro';
 
-    const replySpy = vi.spyOn(api, 'sendWhatsappReply').mockResolvedValue({
+    const checkinSpy = vi.spyOn(api, 'submitLocationCheckin').mockResolvedValue({
       analyzedMessagesCount: 2,
       usedFallback: false,
       promptInjectionDetected: false,
@@ -157,6 +160,12 @@ describe('SavedLocationsEditor & RoutineSummaryPanel', () => {
       criticalAlert: null,
       createdNodes: [],
       upsertedEdges: [],
+      focusedNodeId: 'node-checkin-1',
+      locationName: 'Restaurante Seguro',
+      locationCategory: 'OUTRO',
+      predominantEmotion: 'alívio',
+      tags: ['outro', 'restaurante seguro'],
+      attentionLevel: 'LOW',
     });
     vi.spyOn(api, 'getRoutineSummary').mockResolvedValue(summary);
 
@@ -180,10 +189,146 @@ describe('SavedLocationsEditor & RoutineSummaryPanel', () => {
     );
 
     await waitFor(() => {
-      expect(replySpy).toHaveBeenCalledTimes(1);
+      expect(checkinSpy).toHaveBeenCalledTimes(1);
     });
     expect(
       screen.getByText(/Chegou bem e registrou a saída na Rede Neural/i)
     ).toBeInTheDocument();
+  });
+
+  it('abre o Popup Contextual In-App ao detectar local e registra relato na Rede Neural 3D', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'fake-jwt-token');
+    vi.spyOn(api, 'me').mockResolvedValue({
+      user: {
+        id: 'u-1',
+        nome: 'Mariana',
+        email: 'mariana@test.com',
+        dataNascimento: '1998-05-10',
+        hasPreferences: true,
+        onboardingCompleted: true,
+        preferences: null,
+        profile: {
+          id: 'p-1',
+          userId: 'u-1',
+          hobbiesAndInterests: [],
+          currentMoment: [],
+          currentMomentNote: null,
+          scheduledActivities: [],
+          locationPermissionEnabled: true,
+          savedLocations: [
+            {
+              id: 'loc-home',
+              category: 'RESIDENCIA',
+              name: 'Minha Residência',
+              latitude: -23.541,
+              longitude: -46.642,
+              radiusMeters: 150,
+            },
+          ],
+          onboardingCompleted: true,
+          criadoEm: new Date().toISOString(),
+          atualizadoEm: new Date().toISOString(),
+        },
+      },
+    });
+    vi.spyOn(api, 'syncNeuralProgress').mockResolvedValue({
+      dateKey: '2026-12-08',
+      activatedNodes: [],
+      createdAlertNodes: [],
+      upsertedEdges: [],
+      predictiveMetrics: buildSampleSummary().predictiveMetrics,
+    });
+    vi.spyOn(api, 'sendLocationPing').mockResolvedValue({
+      matchedLocations: [],
+      homeTransition: null,
+      inAppPrompt: {
+        id: 'prompt-1',
+        locationKey: 'poi_visit:restaurante_bela_vista',
+        triggerType: 'POI_VISIT',
+        locationName: 'Restaurante Bela Vista',
+        locationCategory: 'RESTAURANTE',
+        addressLabel: 'Rua Augusta, São Paulo',
+        title: 'Passagem por Restaurante Bela Vista',
+        question: 'Vi que você estava em Restaurante Bela Vista. Quer me contar como foi?',
+        latitude: -23.555,
+        longitude: -46.662,
+        detectedAt: new Date().toISOString(),
+      },
+      createdNodes: [],
+      upsertedEdges: [],
+    });
+    const submitSpy = vi.spyOn(api, 'submitLocationCheckin').mockResolvedValue({
+      analyzedMessagesCount: 2,
+      usedFallback: false,
+      promptInjectionDetected: false,
+      sessionSummary: 'Almoço agradável no Restaurante Bela Vista.',
+      criticalRisk: false,
+      criticalAlert: null,
+      createdNodes: [],
+      upsertedEdges: [],
+      focusedNodeId: 'node-poi-123',
+      locationName: 'Restaurante Bela Vista',
+      locationCategory: 'RESTAURANTE',
+      predominantEmotion: 'alegria',
+      tags: ['restaurante', 'restaurante bela vista'],
+      attentionLevel: 'LOW',
+    });
+
+    function AuthReadyProbe() {
+      const { isAuthenticated, user } = useAuth();
+      return isAuthenticated && user?.profile?.locationPermissionEnabled ? (
+        <span data-testid="auth-ready">ready</span>
+      ) : null;
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider>
+          <LocationCheckinProvider>
+            <AuthReadyProbe />
+            <LocationCheckinOverlay />
+          </LocationCheckinProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    // Aguarda AuthProvider carregar o perfil autenticado com permissão de GPS ativa
+    await screen.findByTestId('auth-ready');
+
+    window.dispatchEvent(
+      new CustomEvent('respira:simulate-location', {
+        detail: {
+          latitude: -23.555,
+          longitude: -46.662,
+          placeHint: 'Restaurante Bela Vista',
+          placeCategory: 'RESTAURANTE',
+        },
+      })
+    );
+
+    // Verifica popup contextual aberto com a pergunta personalizada
+    expect(
+      await screen.findByText(/Vi que você estava em Restaurante Bela Vista/i)
+    ).toBeInTheDocument();
+
+    const textarea = screen.getByLabelText(/Como foi esse momento/i);
+    await user.type(textarea, 'O almoço foi super tranquilo e me fez bem!');
+    await user.click(
+      screen.getByRole('button', { name: /Registrar e Atualizar Rede Neural/i })
+    );
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(submitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        locationName: 'Restaurante Bela Vista',
+        locationCategory: 'RESTAURANTE',
+        text: 'O almoço foi super tranquilo e me fez bem!',
+      })
+    );
+
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
   });
 });

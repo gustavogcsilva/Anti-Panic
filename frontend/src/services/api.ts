@@ -8,6 +8,9 @@ import type {
   ChatReportData,
   ChatTokenUsage,
   CuratedTrack,
+  InAppPromptTriggerType,
+  LocationCheckinResponse,
+  LocationPingResponse,
   NeuralGraphResponse,
   NeuralNode,
   NeuralNodeType,
@@ -333,12 +336,17 @@ export const api = {
       method: 'GET',
     }),
 
-  sendWhatsappReply: (payload: {
-    messageText: string;
-    externalContextLabel?: string;
-    sourceChannel?: 'WHATSAPP' | 'APP';
+  submitLocationCheckin: (payload: {
+    locationName: string;
+    locationCategory?: string;
+    triggerType?: InAppPromptTriggerType | 'MANUAL';
+    text: string;
+    timestamp?: string;
+    latitude?: number;
+    longitude?: number;
+    addressLabel?: string;
   }) =>
-    request<AnalyzeSessionResponse>('/api/routine/whatsapp-reply', {
+    request<LocationCheckinResponse>('/api/neural/location-checkin', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -348,17 +356,13 @@ export const api = {
     longitude: number;
     accuracy?: number;
     timestamp?: string;
+    externalPlaceHint?: string;
+    detectedPlaceName?: string;
+    detectedPlaceCategory?: string;
+    detectedAddressLabel?: string;
+    cooldownMinutes?: number;
   }) =>
-    request<{
-      matchedLocations: Array<{
-        locationId: string;
-        name: string;
-        distanceMeters: number;
-        alreadyConfirmedToday: boolean;
-      }>;
-      createdNodes: NeuralNode[];
-      upsertedEdges: Array<{ id: string }>;
-    }>('/api/neural/location-ping', {
+    request<LocationPingResponse>('/api/neural/location-ping', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

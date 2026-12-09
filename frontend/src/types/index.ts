@@ -29,8 +29,64 @@ export interface ScheduledActivity {
   time?: string;
 }
 
-export type LocationCategory = 'RESIDENCIA' | 'TRABALHO' | 'OUTRO';
-export type PresenceZone = 'RESIDENCIA' | 'TRABALHO' | 'EXTERNAL' | 'UNKNOWN';
+export type LocationCategory = 'RESIDENCIA' | 'TRABALHO' | 'FACULDADE' | 'ACADEMIA' | 'OUTRO';
+export type PresenceZone =
+  | 'RESIDENCIA'
+  | 'TRABALHO'
+  | 'FACULDADE'
+  | 'ACADEMIA'
+  | 'EXTERNAL'
+  | 'UNKNOWN';
+
+export type InAppPromptTriggerType =
+  | 'RETURN_HOME_FROM_WORK'
+  | 'RETURN_HOME_FROM_OUTING'
+  | 'POI_VISIT'
+  | 'SAVED_LOCATION';
+
+export interface InAppLocationPrompt {
+  id: string;
+  locationKey: string;
+  triggerType: InAppPromptTriggerType;
+  locationName: string;
+  locationCategory: string;
+  addressLabel: string | null;
+  title: string;
+  question: string;
+  latitude: number;
+  longitude: number;
+  detectedAt: string;
+}
+
+export interface LocationPingResponse {
+  matchedLocations: Array<{
+    locationId: string;
+    category: LocationCategory;
+    name: string;
+    distanceMeters: number;
+    alreadyConfirmedToday: boolean;
+  }>;
+  homeTransition: {
+    previousZone: PresenceZone;
+    currentZone: PresenceZone;
+    returnedHomeAfterOuting: boolean;
+    externalOriginLabel: string | null;
+    cooldownActive: boolean;
+    whatsappCheckin: null;
+  } | null;
+  inAppPrompt: InAppLocationPrompt | null;
+  createdNodes: NeuralNode[];
+  upsertedEdges: NeuralEdge[];
+}
+
+export interface LocationCheckinResponse extends AnalyzeSessionResponse {
+  focusedNodeId: string;
+  locationName: string;
+  locationCategory: string;
+  predominantEmotion: string;
+  tags: string[];
+  attentionLevel: 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
+}
 
 export interface SavedLocation {
   id: string;

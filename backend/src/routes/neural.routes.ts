@@ -35,6 +35,9 @@ export function createNeuralRouter(controller = new NeuralController()): Router 
   neuralRouter.post('/location-ping', pingRateLimiter, (req, res, next) =>
     controller.locationPing(req, res, next)
   );
+  neuralRouter.post('/location-checkin', analyzeRateLimiter, (req, res, next) =>
+    controller.locationCheckin(req, res, next)
+  );
   neuralRouter.post('/autocomplete-routine', pingRateLimiter, (req, res, next) =>
     controller.autocompleteRoutine(req, res, next)
   );
