@@ -1,6 +1,6 @@
 import {
   Check,
-  CheckCheck,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -10,6 +10,7 @@ import {
   MapPin,
   Navigation,
   Pencil,
+  RotateCcw,
   Trash2,
   Upload,
   X,
@@ -48,10 +49,10 @@ function extractNodeConfirmedAt(node: NeuralNode): string | null {
   if (!meta || typeof meta !== 'object') return null;
   const record = meta as Record<string, unknown>;
   const raw =
-    typeof record.timelineConfirmedAt === 'string'
-      ? record.timelineConfirmedAt
-      : typeof record.confirmedAt === 'string'
-        ? record.confirmedAt
+    typeof record.confirmedAt === 'string'
+      ? record.confirmedAt
+      : typeof record.timelineConfirmedAt === 'string'
+        ? record.timelineConfirmedAt
         : null;
   if (!raw || Number.isNaN(new Date(raw).getTime())) return null;
   return raw;
@@ -70,13 +71,16 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
   const [isExpanded, setIsExpanded] = useState(defaultExpanded);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
+  const [draftDescription, setDraftDescription] = useState('');
   const [draftLocation, setDraftLocation] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [isConfirmingAll, setIsConfirmingAll] = useState(false);
   const [isImportingRoute, setIsImportingRoute] = useState(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-  const [localConfirmedAt, setLocalConfirmedAt] = useState<string | null>(null);
-  const [localConfirmedIds, setLocalConfirmedIds] = useState<Set<string>>(new Set());
+
+  // Estado otimista individual por atividade (nunca em bloco)
+  const [localStatusById, setLocalStatusById] = useState<
+    Record<string, { status: 'confirmed' | 'pending'; confirmedAt: string | null }>
+  >({});
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,32 +93,24 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
     [nodes]
   );
 
+  const getNodePendingState = (node: NeuralNode): boolean => {
+    const override = localStatusById[node.id];
+    if (override) return override.status === 'pending';
+    return isNodePending(node);
+  };
+
+  const getNodeConfirmedAt = (node: NeuralNode): string | null => {
+    const override = localStatusById[node.id];
+    if (override) return override.confirmedAt;
+    return extractNodeConfirmedAt(node);
+  };
+
   const pendingCount = useMemo(
-    () =>
-      chronologicalNodes.filter((n) => isNodePending(n) && !localConfirmedIds.has(n.id))
-        .length,
-    [chronologicalNodes, localConfirmedIds]
+    () => chronologicalNodes.filter((n) => getNodePendingState(n)).length,
+    [chronologicalNodes, localStatusById]
   );
 
-  // Lê o carimbo persistido no Neon para manter "Linha do tempo confirmada" mesmo após F5
-  const persistedConfirmedAt = useMemo(() => {
-    let latestMs = 0;
-    let latestIso: string | null = null;
-    for (const node of chronologicalNodes) {
-      const iso = extractNodeConfirmedAt(node);
-      if (!iso) continue;
-      const ms = new Date(iso).getTime();
-      if (ms > latestMs) {
-        latestMs = ms;
-        latestIso = iso;
-      }
-    }
-    return latestIso;
-  }, [chronologicalNodes]);
-
-  const effectiveConfirmedAt = localConfirmedAt ?? persistedConfirmedAt;
-  const isTimelineFullyConfirmed =
-    chronologicalNodes.length > 0 && pendingCount === 0 && Boolean(effectiveConfirmedAt);
+  const confirmedCount = chronologicalNodes.length - pendingCount;
 
   // Combina pontos geolocalizados da linha do tempo + trilha ativa do PWA em ordem cronológica
   const routeMapLink = useMemo(() => {
@@ -155,6 +151,7 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
     const loc = extractNodeLocation(node);
     setEditingId(node.id);
     setDraftLabel(toSafeDisplayText(node.label));
+    setDraftDescription(toSafeDisplayText(node.description ?? ''));
     setDraftLocation(loc?.name ?? '');
     setError(null);
     setFeedback(null);
@@ -170,14 +167,74 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
     try {
       await api.updateTimelineNode(nodeId, {
         label: draftLabel.trim(),
+        ...(draftDescription.trim() ? { description: draftDescription.trim() } : {}),
         ...(draftLocation.trim() ? { locationName: draftLocation.trim() } : {}),
       });
       setEditingId(null);
-      setFeedback('Ponto da linha do tempo atualizado!');
+      setFeedback('Atividade atualizada na linha do tempo!');
       await onTimelineMutated();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Não foi possível salvar a edição agora.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmSingleActivity = async (node: NeuralNode) => {
+    if (busyId) return;
+    setBusyId(node.id);
+    setError(null);
+    setFeedback(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const { node: updated } = await api.updateNeuralNodeStatus(node.id, {
+        status: 'confirmed',
+        confirmedAt: nowIso,
+      });
+      const persistedConfirmedAt = extractNodeConfirmedAt(updated) ?? nowIso;
+      setLocalStatusById((prev) => ({
+        ...prev,
+        [node.id]: { status: 'confirmed', confirmedAt: persistedConfirmedAt },
+      }));
+      setFeedback(
+        `"${toSafeDisplayText(node.label)}" confirmada individualmente em ${formatNodeDateTime(
+          persistedConfirmedAt
+        )}!`
+      );
+      await onTimelineMutated();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível confirmar esta atividade agora.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReopenSingleActivity = async (node: NeuralNode) => {
+    if (busyId) return;
+    setBusyId(node.id);
+    setError(null);
+    setFeedback(null);
+    try {
+      await api.updateNeuralNodeStatus(node.id, {
+        status: 'pending',
+      });
+      setLocalStatusById((prev) => ({
+        ...prev,
+        [node.id]: { status: 'pending', confirmedAt: null },
+      }));
+      setFeedback(`"${toSafeDisplayText(node.label)}" reaberta como pendente.`);
+      await onTimelineMutated();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível reabrir esta atividade agora.'
       );
     } finally {
       setBusyId(null);
@@ -197,36 +254,6 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
       );
     } finally {
       setBusyId(null);
-    }
-  };
-
-  const handleConfirmTimeline = async () => {
-    if (chronologicalNodes.length === 0 || isConfirmingAll) return;
-    setIsConfirmingAll(true);
-    setError(null);
-    setFeedback(null);
-    try {
-      const targetIds = chronologicalNodes.map((n) => n.id).slice(0, 200);
-      const res = await api.confirmTimeline({
-        nodeIds: targetIds,
-      });
-      const confirmedAtIso = res.confirmedAt || new Date().toISOString();
-      setLocalConfirmedAt(confirmedAtIso);
-      setLocalConfirmedIds(
-        new Set(res.confirmedNodeIds.length > 0 ? res.confirmedNodeIds : targetIds)
-      );
-      setFeedback(
-        `Linha do tempo confirmada em ${formatNodeDateTime(confirmedAtIso)} (${res.confirmedCount} evento(s) salvo(s) no Neon).`
-      );
-      await onTimelineMutated();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível confirmar a linha do tempo agora.'
-      );
-    } finally {
-      setIsConfirmingAll(false);
     }
   };
 
@@ -311,7 +338,7 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
 
   return (
     <section
-      aria-label="Revisão e Confirmação da Linha do Tempo"
+      aria-label="Linha do Tempo e Confirmação Individual de Atividades"
       data-testid="timeline-review-panel"
       className="rounded-3xl border border-[#172C52] bg-gradient-to-b from-[#060F22] to-[#0A162E] p-4 text-left shadow-xl sm:p-5"
     >
@@ -320,22 +347,29 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
               <Clock className="h-3.5 w-3.5" />
-              Linha do Tempo Cronológica ({chronologicalNodes.length} eventos)
+              Linha do Tempo ({chronologicalNodes.length} atividades)
             </span>
 
-            {isTimelineFullyConfirmed && effectiveConfirmedAt && (
+            {pendingCount > 0 ? (
+              <span
+                data-testid="timeline-pending-summary-badge"
+                className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-950/70 px-2.5 py-0.5 text-[10px] font-bold text-amber-200"
+              >
+                {pendingCount} não confirmada(s) • {confirmedCount} confirmada(s)
+              </span>
+            ) : (
               <span
                 data-testid="timeline-confirmed-badge"
                 className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-950/70 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300"
               >
-                <CheckCheck className="h-3 w-3" />
-                Linha do tempo confirmada • {formatNodeDateTime(effectiveConfirmedAt)}
+                <CheckCircle2 className="h-3 w-3" />
+                Todas confirmadas ({confirmedCount})
               </span>
             )}
           </div>
           <p className="mt-0.5 text-xs text-slate-400">
-            Revise a sequência dos pontos, veja o percurso no mapa nativo e confirme sua linha do
-            tempo no banco.
+            Confirme cada atividade individualmente assim que concluí-la — confirmar uma não altera
+            as demais.
           </p>
         </div>
 
@@ -349,7 +383,7 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-950/60 px-3 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-900/70 hover:text-white"
             >
               <Navigation className="h-3.5 w-3.5" />
-              <span>Ver percurso no mapa ({routeMapLink.appLabel})</span>
+              <span>Ver percurso ({routeMapLink.appLabel})</span>
               <ExternalLink className="h-3 w-3 opacity-75" />
             </a>
           )}
@@ -381,7 +415,7 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
             ) : (
               <Upload className="h-3.5 w-3.5" />
             )}
-            <span>Importar rota (JSON/KML)</span>
+            <span>Importar rota</span>
           </button>
 
           <input
@@ -397,38 +431,19 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
             type="button"
             onClick={() => setIsExpanded((prev) => !prev)}
             data-testid="toggle-timeline-review-button"
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#1E3A6E] bg-[#0B1730] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:text-white"
+            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold shadow-sm transition ${
+              pendingCount > 0 && !isExpanded
+                ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                : 'border border-[#1E3A6E] bg-[#0B1730] text-slate-200 hover:border-cyan-400/60 hover:text-white'
+            }`}
           >
             {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             <span>
-              {isExpanded ? 'Ocultar pontos' : `Revisar / editar (${chronologicalNodes.length})`}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isConfirmingAll}
-            onClick={() => void handleConfirmTimeline()}
-            data-testid="confirm-timeline-button"
-            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold shadow-sm transition disabled:opacity-50 ${
-              isTimelineFullyConfirmed
-                ? 'border border-emerald-400/50 bg-emerald-900/50 text-emerald-200 hover:bg-emerald-800/60'
-                : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-            }`}
-          >
-            {isConfirmingAll ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <CheckCheck className="h-4 w-4" />
-            )}
-            <span>
-              {isConfirmingAll
-                ? 'Confirmando...'
+              {isExpanded
+                ? 'Ocultar atividades'
                 : pendingCount > 0
-                  ? `Confirmar linha do tempo (${pendingCount} pendente(s))`
-                  : isTimelineFullyConfirmed
-                    ? 'Linha do tempo confirmada'
-                    : 'Confirmar linha do tempo'}
+                  ? `Confirmar atividades (${pendingCount} pendente(s))`
+                  : `Ver atividades (${chronologicalNodes.length})`}
             </span>
           </button>
         </div>
@@ -461,7 +476,8 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
           {chronologicalNodes.map((node, idx) => {
             const theme = NODE_CATEGORY_THEMES[node.type] ?? NODE_CATEGORY_THEMES.MOOD_CHECK;
             const loc = extractNodeLocation(node);
-            const pending = isNodePending(node) && !localConfirmedIds.has(node.id);
+            const pending = getNodePendingState(node);
+            const confirmedAtIso = getNodeConfirmedAt(node);
             const isSelected = selectedNodeId === node.id;
             const isEditing = editingId === node.id;
             const isBusy = busyId === node.id;
@@ -469,10 +485,13 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
             return (
               <li
                 key={node.id}
-                className={`min-w-[235px] max-w-[270px] shrink-0 rounded-2xl border p-3 transition ${
+                data-testid={`timeline-activity-${node.id}`}
+                className={`min-w-[255px] max-w-[290px] shrink-0 rounded-2xl border p-3.5 transition ${
                   isSelected
                     ? 'border-cyan-400 bg-[#0D2142]'
-                    : 'border-[#1A3360] bg-[#09162E] hover:border-cyan-500/50'
+                    : pending
+                      ? 'border-amber-400/45 bg-[#121B33] hover:border-amber-300/70'
+                      : 'border-[#1A3360] bg-[#09162E] hover:border-cyan-500/50'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -480,13 +499,14 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
                     #{idx + 1} • {formatNodeDateTime(node.createdAt)}
                   </span>
                   <span
+                    data-testid={`activity-status-${node.id}`}
                     className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
                       pending
-                        ? 'bg-amber-950/70 text-amber-200'
-                        : 'bg-emerald-950/70 text-emerald-300'
+                        ? 'bg-amber-950/80 text-amber-200'
+                        : 'bg-emerald-950/80 text-emerald-300'
                     }`}
                   >
-                    {pending ? 'Pendente' : 'Confirmado'}
+                    {pending ? 'Não confirmada' : 'Confirmada'}
                   </span>
                 </div>
 
@@ -497,7 +517,15 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
                       maxLength={160}
                       value={draftLabel}
                       onChange={(e) => setDraftLabel(e.target.value)}
-                      placeholder="Título do ponto"
+                      placeholder="Título da atividade"
+                      className="w-full rounded-lg border border-[#1E3A6E] bg-[#061022] px-2.5 py-1.5 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={draftDescription}
+                      onChange={(e) => setDraftDescription(e.target.value)}
+                      placeholder="Observação (opcional)"
                       className="w-full rounded-lg border border-[#1E3A6E] bg-[#061022] px-2.5 py-1.5 text-xs text-white focus:border-cyan-400 focus:outline-none"
                     />
                     <input
@@ -539,33 +567,69 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
                       <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-300">
                         {toMinimalDisplayDescription(node.description, 11) || theme.label}
                       </p>
+                      {!pending && confirmedAtIso && (
+                        <p className="mt-1 text-[10px] font-semibold text-emerald-300">
+                          Confirmada em {formatNodeDateTime(confirmedAtIso)}
+                        </p>
+                      )}
                       {loc && (
-                        <p className="mt-1 inline-flex items-center gap-1 truncate text-[10px] font-semibold text-emerald-300">
+                        <p className="mt-1 inline-flex items-center gap-1 truncate text-[10px] font-semibold text-sky-300">
                           <MapPin className="h-3 w-3 shrink-0" />
                           {loc.name}
                         </p>
                       )}
                     </button>
 
-                    <div className="mt-2.5 flex items-center justify-end gap-1 border-t border-[#14274A] pt-2">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => startEdit(node)}
-                        aria-label={`Editar ponto ${node.label}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#1E3A6E] bg-[#0B1730] px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
-                      >
-                        <Pencil className="h-3 w-3" /> Editar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleDelete(node.id)}
-                        aria-label={`Remover ponto ${node.label}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-950/30 px-2 py-1 text-[10px] font-semibold text-rose-300 hover:bg-rose-950/60"
-                      >
-                        <Trash2 className="h-3 w-3" /> Remover
-                      </button>
+                    {/* Ação individual por atividade: Confirmar ou Reabrir */}
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-[#14274A] pt-2.5">
+                      {pending ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleConfirmSingleActivity(node)}
+                          data-testid={`confirm-activity-${node.id}`}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>Confirmar atividade</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleReopenSingleActivity(node)}
+                          data-testid={`reopen-activity-${node.id}`}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-950/30 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-950/60 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Reabrir</span>
+                        </button>
+                      )}
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => startEdit(node)}
+                          aria-label={`Editar ponto ${node.label}`}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#1E3A6E] bg-[#0B1730] px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
+                        >
+                          <Pencil className="h-3 w-3" /> Editar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDelete(node.id)}
+                          aria-label={`Remover ponto ${node.label}`}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-950/30 px-2 py-1 text-[10px] font-semibold text-rose-300 hover:bg-rose-950/60"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
                   </>
                 )}

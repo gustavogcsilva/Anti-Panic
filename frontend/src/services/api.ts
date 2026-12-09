@@ -448,6 +448,7 @@ export const api = {
     referenceTime?: string;
     checkMissed?: boolean;
     completedActivity?: {
+      nodeId?: string;
       activity: string;
       locationId?: string;
       confirmedBy?: 'geofence' | 'manual' | 'conversation';
@@ -531,6 +532,20 @@ export const api = {
   }> {
     return request('/api/neural/timeline/import-route', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateNeuralNodeStatus(
+    nodeId: string,
+    payload: {
+      status: 'confirmed' | 'pending';
+      note?: string;
+      confirmedAt?: string;
+    }
+  ): Promise<{ node: NeuralNode }> {
+    return request(`/api/neural/nodes/${encodeURIComponent(nodeId)}/status`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
   },

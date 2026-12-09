@@ -667,13 +667,35 @@ export function NeuralNetwork3D({
   const handleConfirmPendingNode = useCallback(
     async (node: NeuralNode) => {
       setIsConfirmingNode(true);
+      const nowIso = new Date().toISOString();
       try {
         await api.syncNeuralProgress({
-          referenceTime: new Date().toISOString(),
+          referenceTime: nowIso,
           completedActivity: {
+            nodeId: node.id,
             activity: node.label,
             confirmedBy: 'manual',
           },
+        });
+        // Atualiza imediatamente apenas o nó específico em memória antes de recarregar do Neon
+        setGraphData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            nodes: prev.nodes.map((n) =>
+              n.id === node.id
+                ? {
+                    ...n,
+                    metadata: {
+                      ...((n.metadata ?? {}) as Record<string, unknown>),
+                      status: 'confirmed',
+                      confirmedAt: nowIso,
+                      confirmedBy: 'manual',
+                    },
+                  }
+                : n
+            ),
+          };
         });
         await loadGraph();
       } catch {

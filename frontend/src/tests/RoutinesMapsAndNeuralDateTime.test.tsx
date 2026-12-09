@@ -166,12 +166,23 @@ describe('Performance (Cache Espacial Nominatim) e Confirmação da Linha do Tem
     }
   });
 
-  it('ordena nós cronologicamente e chama POST /api/neural/timeline/confirm ao confirmar linha do tempo', async () => {
-    const confirmSpy = vi.spyOn(api, 'confirmTimeline').mockResolvedValue({
-      confirmedCount: 2,
-      confirmedAt: '2026-12-09T14:30:00.000Z',
-      confirmedNodeIds: ['n-older', 'n-newer'],
-    });
+  it('confirma atividade gatilho individualmente (ex.: Caminhada) sem marcar outras pendentes e permite reabrir', async () => {
+    const statusSpy = vi
+      .spyOn(api, 'updateNeuralNodeStatus')
+      .mockImplementation(async (nodeId, payload) => ({
+        node: {
+          id: nodeId,
+          type: 'TRIGGER',
+          label: 'Caminhada',
+          description: 'Atividade concluída.',
+          intensity: 6,
+          createdAt: '2026-12-09T10:00:00.000Z',
+          metadata:
+            payload.status === 'confirmed'
+              ? { status: 'confirmed', confirmedAt: '2026-12-09T16:30:00.000Z' }
+              : { status: 'pending' },
+        },
+      }));
     const onMutated = vi.fn();
 
     render(
@@ -179,22 +190,22 @@ describe('Performance (Cache Espacial Nominatim) e Confirmação da Linha do Tem
         defaultExpanded
         nodes={[
           {
-            id: 'n-newer',
-            type: 'MOOD_CHECK',
-            label: 'Chegada no Trabalho',
-            description: 'Cheguei tranquilo.',
+            id: 'n-leitura',
+            type: 'HABIT',
+            label: 'Leitura',
+            description: 'Ler 15 min à noite.',
             intensity: 5,
             createdAt: '2026-12-09T12:00:00.000Z',
             metadata: { status: 'pending' },
           },
           {
-            id: 'n-older',
-            type: 'HABIT',
-            label: 'Saída de Casa',
-            description: 'Saí no horário.',
+            id: 'n-caminhada',
+            type: 'TRIGGER',
+            label: 'Caminhada',
+            description: 'Caminhada leve no parque.',
             intensity: 6,
             createdAt: '2026-12-09T10:00:00.000Z',
-            metadata: { status: 'confirmed' },
+            metadata: { status: 'pending' },
           },
         ]}
         selectedNodeId={null}
@@ -204,18 +215,33 @@ describe('Performance (Cache Espacial Nominatim) e Confirmação da Linha do Tem
     );
 
     const items = screen.getAllByRole('listitem');
-    expect(items[0].textContent).toContain('Saída de Casa');
-    expect(items[1].textContent).toContain('Chegada no Trabalho');
+    expect(items[0].textContent).toContain('Caminhada');
+    expect(items[1].textContent).toContain('Leitura');
 
-    fireEvent.click(screen.getByTestId('confirm-timeline-button'));
+    // Confirma APENAS "Caminhada"
+    fireEvent.click(screen.getByTestId('confirm-activity-n-caminhada'));
 
     await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalledWith({ nodeIds: ['n-older', 'n-newer'] });
+      expect(statusSpy).toHaveBeenCalledWith(
+        'n-caminhada',
+        expect.objectContaining({ status: 'confirmed' })
+      );
       expect(onMutated).toHaveBeenCalled();
-      expect(screen.getByTestId('timeline-confirmed-badge')).toBeTruthy();
+      expect(screen.getByTestId('activity-status-n-caminhada').textContent).toBe('Confirmada');
+      expect(screen.getByTestId('activity-status-n-leitura').textContent).toBe('Não confirmada');
     });
 
-    confirmSpy.mockRestore();
+    // Reabre APENAS "Caminhada"
+    fireEvent.click(screen.getByTestId('reopen-activity-n-caminhada'));
+
+    await waitFor(() => {
+      expect(statusSpy).toHaveBeenCalledWith('n-caminhada', { status: 'pending' });
+      expect(screen.getByTestId('activity-status-n-caminhada').textContent).toBe(
+        'Não confirmada'
+      );
+    });
+
+    statusSpy.mockRestore();
   });
 
   it('mantém o selo "Linha do tempo confirmada" visível após recarregar (F5) quando metadata.confirmedAt está persistido', () => {

@@ -204,6 +204,7 @@ export interface SyncProgressInput {
   referenceTime?: string;
   checkMissed?: boolean;
   completedActivity?: {
+    nodeId?: string;
     activity: string;
     locationId?: string;
     confirmedBy?: 'geofence' | 'manual' | 'conversation';
@@ -1482,15 +1483,19 @@ export class NeuralService {
     const upsertedEdges: NeuralEdge[] = [];
 
     await this.prisma.$transaction(async (tx) => {
-      // 1. Confirmação explícita de atividade (GPS / check-in / conversa)
+      // 1. Confirmação explícita de atividade (GPS / check-in / conversa / gatilho pendente)
       if (input.completedActivity?.activity) {
         const cleanLabel = sanitizePlainText(input.completedActivity.activity, 160);
-        const existingPending = allUserNodes.find(
-          (n) =>
-            n.type === 'HABIT' &&
-            n.label.toLowerCase() === cleanLabel.toLowerCase() &&
-            ((n.metadata as Record<string, unknown> | null)?.status === 'pending')
-        );
+        const targetNodeId = input.completedActivity.nodeId?.trim();
+        const existingPending =
+          (targetNodeId
+            ? allUserNodes.find((n) => n.id === targetNodeId)
+            : undefined) ??
+          allUserNodes.find(
+            (n) =>
+              n.label.trim().toLowerCase() === cleanLabel.trim().toLowerCase() &&
+              (n.metadata as Record<string, unknown> | null)?.status === 'pending'
+          );
 
         const matchedLocation =
           (input.completedActivity.locationId
@@ -2440,6 +2445,109 @@ export class NeuralService {
         metadata: existingMeta as Prisma.InputJsonValue,
       },
     });
+  }
+
+  /**
+   * Atualiza o status de confirmação de UMA atividade/nó específico (confirmação individual, nunca em bloco).
+   * - status = 'confirmed': marca status='confirmed', salva confirmedAt e conecta impacto preventivo sem alterar outros nós.
+   * - status = 'pending': reabre/desfaz a confirmação daquela atividade específica.
+   */
+  public async updateNodeStatus(
+    userId: string,
+    nodeId: string,
+    input: {
+      status: 'confirmed' | 'pending';
+      note?: string;
+      confirmedAt?: string;
+    }
+  ): Promise<NeuralNode> {
+    const existing = await this.prisma.neuralNode.findFirst({
+      where: { id: nodeId, userId },
+    });
+
+    if (!existing) {
+      throw new AppError('Atividade não encontrada na linha do tempo.', 404);
+    }
+
+    const meta =
+      existing.metadata && typeof existing.metadata === 'object'
+        ? { ...(existing.metadata as Record<string, unknown>) }
+        : {};
+
+    const cleanNote = input.note !== undefined ? sanitizePlainText(input.note, 500) : undefined;
+    const confirmedIso =
+      input.confirmedAt && !Number.isNaN(new Date(input.confirmedAt).getTime())
+        ? new Date(input.confirmedAt).toISOString()
+        : new Date().toISOString();
+
+    let nextDescription = existing.description;
+
+    if (input.status === 'confirmed') {
+      meta.status = 'confirmed';
+      meta.confirmedAt = confirmedIso;
+      meta.confirmedBy = 'manual';
+      meta.anxietyPreventionImpact =
+        'Atividade concluída e confirmada individualmente, fortalecendo sua proteção contra picos de ansiedade.';
+      if (cleanNote) {
+        meta.completionNote = cleanNote;
+        meta.minimalDescription = cleanNote.slice(0, 150);
+        nextDescription = cleanNote;
+      }
+    } else {
+      meta.status = 'pending';
+      delete meta.confirmedAt;
+      delete meta.timelineConfirmedAt;
+      if (cleanNote !== undefined && cleanNote.length > 0) {
+        meta.completionNote = cleanNote;
+        nextDescription = cleanNote;
+      }
+    }
+
+    const updated = await this.prisma.neuralNode.update({
+      where: { id: existing.id },
+      data: {
+        description: nextDescription,
+        metadata: meta as Prisma.InputJsonValue,
+      },
+    });
+
+    // Ao confirmar individualmente, reforça conexão preventiva sem alterar nenhum outro nó pendente
+    if (input.status === 'confirmed') {
+      const anchor = await this.prisma.neuralNode.findFirst({
+        where: {
+          userId,
+          id: { not: existing.id },
+          type: { in: ['CRISIS', 'MOOD_CHECK'] },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      });
+
+      if (anchor) {
+        await this.prisma.neuralEdge.upsert({
+          where: {
+            userId_sourceNodeId_targetNodeId_relationType: {
+              userId,
+              sourceNodeId: anchor.id,
+              targetNodeId: existing.id,
+              relationType: 'PREVENTED_BY',
+            },
+          },
+          create: {
+            userId,
+            sourceNodeId: anchor.id,
+            targetNodeId: existing.id,
+            relationType: 'PREVENTED_BY',
+            weight: 1.5,
+          },
+          update: {
+            weight: { increment: 0.4 },
+          },
+        });
+      }
+    }
+
+    return updated;
   }
 
   /**

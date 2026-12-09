@@ -41,6 +41,7 @@ const syncProgressSchema = z
     checkMissed: z.boolean().optional(),
     completedActivity: z
       .object({
+        nodeId: z.string().trim().min(1).max(128).optional(),
         activity: z.string().trim().min(1).max(160),
         locationId: z.string().trim().min(1).max(64).optional(),
         confirmedBy: z.enum(['geofence', 'manual', 'conversation']).optional(),
@@ -109,6 +110,14 @@ const updateTimelineNodeSchema = z
       data.locationName !== undefined,
     { message: 'Informe ao menos um campo para atualizar.' }
   );
+
+const updateNodeStatusSchema = z
+  .object({
+    status: z.enum(['confirmed', 'pending']),
+    note: z.string().trim().max(500).optional(),
+    confirmedAt: z.string().datetime().optional(),
+  })
+  .strict();
 
 const confirmTimelineSchema = z
   .object({
@@ -277,6 +286,25 @@ export class NeuralController {
       const nodeId = z.string().uuid('ID de nó inválido.').parse(req.params.id);
       const parsed = updateTimelineNodeSchema.parse(req.body ?? {});
       const node = await this.neuralService.updateTimelineNode(req.user.id, nodeId, parsed);
+      res.status(200).json({ node });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async updateTimelineNodeStatus(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+
+      const nodeId = z.string().trim().min(1).max(128).parse(req.params.id);
+      const parsed = updateNodeStatusSchema.parse(req.body ?? {});
+      const node = await this.neuralService.updateNodeStatus(req.user.id, nodeId, parsed);
       res.status(200).json({ node });
     } catch (error) {
       next(error);

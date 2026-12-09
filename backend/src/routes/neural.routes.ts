@@ -47,6 +47,9 @@ export function createNeuralRouter(controller = new NeuralController()): Router 
   neuralRouter.patch('/nodes/:id', pingRateLimiter, (req, res, next) =>
     controller.updateTimelineNode(req, res, next)
   );
+  neuralRouter.patch('/nodes/:id/status', pingRateLimiter, (req, res, next) =>
+    controller.updateTimelineNodeStatus(req, res, next)
+  );
   neuralRouter.delete('/nodes/:id', pingRateLimiter, (req, res, next) =>
     controller.deleteTimelineNode(req, res, next)
   );

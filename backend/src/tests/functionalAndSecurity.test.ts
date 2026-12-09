@@ -499,7 +499,66 @@ async function runSuite() {
     assert.strictEqual(importRouteRes.data.importedCount, 2);
     assert.ok(!String(importRouteRes.data.createdNodes[0].label).includes('<script'));
 
-    // 6. Valida que o filtro da Bia remove perguntas repetitivas de encerramento por tempo
+    // 6. Valida confirmação INDIVIDUAL de atividade gatilho pendente (sem alterar outras atividades pendentes)
+    const graphBeforeIndividual = await requestJson(baseUrl, '/api/neural/graph', {
+      method: 'GET',
+      token: tokenA,
+    });
+    assert.strictEqual(graphBeforeIndividual.status, 200);
+    const pendingNodes = (graphBeforeIndividual.data.nodes as Array<{ id: string; type: string; label: string; metadata?: Record<string, unknown> }>).filter(
+      (n) => n.metadata?.status === 'pending'
+    );
+    if (pendingNodes.length >= 2) {
+      const targetTrigger =
+        pendingNodes.find((n) => n.type === 'TRIGGER') ?? pendingNodes[0];
+      const untouchedOther = pendingNodes.find((n) => n.id !== targetTrigger.id)!;
+
+      const confirmSingleRes = await requestJson(
+        baseUrl,
+        `/api/neural/nodes/${targetTrigger.id}/status`,
+        {
+          method: 'PATCH',
+          token: tokenA,
+          body: { status: 'confirmed', note: 'Atividade realizada com calma.' },
+        }
+      );
+      assert.strictEqual(confirmSingleRes.status, 200);
+      assert.strictEqual(confirmSingleRes.data.node.metadata?.status, 'confirmed');
+      assert.ok(confirmSingleRes.data.node.metadata?.confirmedAt);
+
+      // Recarrega grafo (F5) e valida que apenas a atividade escolhida foi confirmada
+      const graphAfterSingle = await requestJson(baseUrl, '/api/neural/graph', {
+        method: 'GET',
+        token: tokenA,
+      });
+      const confirmedOne = graphAfterSingle.data.nodes.find(
+        (n: { id: string }) => n.id === targetTrigger.id
+      );
+      const stillPendingOne = graphAfterSingle.data.nodes.find(
+        (n: { id: string }) => n.id === untouchedOther.id
+      );
+      assert.strictEqual(confirmedOne?.metadata?.status, 'confirmed');
+      assert.strictEqual(
+        stillPendingOne?.metadata?.status,
+        'pending',
+        'Confirmar uma atividade individualmente NÃO pode alterar outras atividades pendentes'
+      );
+
+      // Reabre individualmente e valida persistência
+      const reopenRes = await requestJson(
+        baseUrl,
+        `/api/neural/nodes/${targetTrigger.id}/status`,
+        {
+          method: 'PATCH',
+          token: tokenA,
+          body: { status: 'pending' },
+        }
+      );
+      assert.strictEqual(reopenRes.status, 200);
+      assert.strictEqual(reopenRes.data.node.metadata?.status, 'pending');
+    }
+
+    // 7. Valida que o filtro da Bia remove perguntas repetitivas de encerramento por tempo
     const rawBiaWithClosing =
       'Que bom que você desabafou comigo, estou aqui com você. Você gostaria de continuar a conversa ou prefere dar tchau por causa do tempo?';
     const cleanedBia = stripRepetitiveClosingQuestion(rawBiaWithClosing);

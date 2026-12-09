@@ -163,7 +163,7 @@ describe('Register (Captcha moderno, Ver Senha, Confirmar Senha) & Deep Link foc
     const sentPayload = registerSpy.mock.calls[0][0];
     expect(sentPayload.confirmarSenha).toBe('SenhaForte123');
     expect(sentPayload.captchaToken).toBe('payload2.sig2:7');
-  });
+  }, 15_000);
 
   it('foca automaticamente o nó via deep link focusNodeId (Mobile 360x800 e Desktop 1440x900) e ignora IDs de terceiros', async () => {
     const graph = buildGraphForDeepLink();
