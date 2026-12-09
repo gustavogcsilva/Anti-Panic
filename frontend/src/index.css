@@ -99,3 +99,61 @@ html.dark input::placeholder,
 html.dark textarea::placeholder {
   color: #64748b !important;
 }
+
+@keyframes respiraBreathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.065);
+  }
+}
+
+@keyframes respiraHaloPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes respiraNodePulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+.respira-logo-breathe {
+  animation: respiraBreathe 5.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.respira-halo-pulse {
+  animation: respiraHaloPulse 5.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.respira-node-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: respiraNodePulse 3.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .respira-logo-breathe,
+  .respira-halo-pulse,
+  .respira-node-pulse {
+    animation: none !important;
+  }
+}

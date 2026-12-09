@@ -1,7 +1,8 @@
-import { Eye, EyeOff, HeartHandshake, Lock, Mail } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { HumanVerification } from '../components/auth/HumanVerification';
+import { RespiraLogo } from '../components/brand/RespiraLogo';
 import { useAuth } from '../contexts/AuthContext';
 import { ApiError } from '../services/api';
 
@@ -48,9 +49,9 @@ export function Login() {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-calm-50 via-white to-calm-100/60 px-4 py-10">
       <div className="w-full max-w-md rounded-3xl border border-calm-100 bg-white/95 p-7 shadow-xl shadow-calm-900/5 backdrop-blur">
         <div className="mb-7 text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-calm-100 text-calm-700">
-            <HeartHandshake className="h-7 w-7" />
-          </div>
+          <Link to="/" className="mx-auto mb-3 inline-flex justify-center">
+            <RespiraLogo size={54} showHalo />
+          </Link>
           <h1 className="text-2xl font-bold tracking-tight text-slate-800">
             Bem-vindo de volta
           </h1>

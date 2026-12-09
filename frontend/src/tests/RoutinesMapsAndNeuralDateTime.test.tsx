@@ -258,7 +258,7 @@ describe('Performance (Cache Espacial Nominatim) e Confirmação da Linha do Tem
 });
 
 describe('Landing Page Azul & Rotas com Múltiplos Pontos (Google/Apple Maps + JSON/KML)', () => {
-  it('renderiza a Landing Page pública com CTAs de Criar conta / Entrar e passos visuais', () => {
+  it('renderiza a Landing Page pública com logo oficial, demo animada, CTAs e 3 pilares', () => {
     render(
       <MemoryRouter>
         <Landing />
@@ -266,11 +266,12 @@ describe('Landing Page Azul & Rotas com Múltiplos Pontos (Google/Apple Maps + J
     );
 
     expect(screen.getByTestId('respira-landing-page')).toBeTruthy();
+    expect(screen.getByTestId('live-product-demo')).toBeTruthy();
     expect(screen.getByTestId('landing-hero-register').getAttribute('href')).toBe('/register');
     expect(screen.getByTestId('landing-hero-login').getAttribute('href')).toBe('/login');
-    expect(screen.getByText(/Geolocalização Inteligente & Contexto/i)).toBeTruthy();
-    expect(screen.getByText(/Rede Neural 3D & Linha do Tempo/i)).toBeTruthy();
-    expect(screen.getByText(/Rotinas, Respiração Guiada & Apoio Imediato/i)).toBeTruthy();
+    expect(screen.getByText(/Contexto por Localização/i)).toBeTruthy();
+    expect(screen.getByText(/Rede Neural & Linha do Tempo/i)).toBeTruthy();
+    expect(screen.getByText(/Agente Acolhedor & Rotinas/i)).toBeTruthy();
   });
 
   it('gera URL de rota com origem, waypoints e destino no Google Maps (Android) e Apple Maps (iOS)', () => {

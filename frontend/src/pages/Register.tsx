@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  HeartHandshake,
   Lock,
   Mail,
   User,
@@ -12,6 +11,7 @@ import {
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { HumanVerification } from '../components/auth/HumanVerification';
+import { RespiraLogo } from '../components/brand/RespiraLogo';
 import { useAuth } from '../contexts/AuthContext';
 import { ApiError } from '../services/api';
 
@@ -84,9 +84,9 @@ export function Register() {
     <div className="flex min-h-screen w-full max-w-full items-center justify-center overflow-x-hidden bg-gradient-to-b from-[#060D1F] via-[#0B152B] to-[#102040] px-4 py-8">
       <div className="w-full max-w-md rounded-3xl border border-[#1E3560] bg-[#0B152B]/95 p-6 shadow-2xl backdrop-blur sm:p-7">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-400/30 bg-cyan-500/15 text-cyan-300">
-            <HeartHandshake className="h-7 w-7" />
-          </div>
+          <Link to="/" className="mx-auto mb-3 inline-flex justify-center">
+            <RespiraLogo size={54} showHalo />
+          </Link>
           <h1 className="text-2xl font-bold tracking-tight text-slate-100">
             Crie seu espaço de apoio
           </h1>
