@@ -10,15 +10,21 @@ import {
 import { useState } from 'react';
 import { api } from '../../services/api';
 import {
-  generateAndDownloadChatReportPdf,
-  type PdfNeuralReportContext,
+  generateScopedReportPdf,
+  type ScopedPdfReportInput,
+  type ScopedReportType,
 } from '../../services/pdfReportGenerator';
-import type { ChatReportData, NeuralNode } from '../../types';
+import type { ChatReportData, NeuralEdge, NeuralNode } from '../../types';
 import { computeAnxietyIndex } from '../../utils/anxietyIndex';
 import { analyzeWorkoutInput, isGymWorkoutNode } from '../../utils/workoutAnalyzer';
-import { extractNodeLocation, isNodePending } from '../neural/neuralGraphUtils';
+import {
+  extractNodeLocation,
+  formatNodeDateTime,
+  isNodePending,
+  NODE_CATEGORY_THEMES,
+} from '../neural/neuralGraphUtils';
 
-export type ReportSubgroupId = 'geral' | 'treinos' | 'neural' | 'diario' | 'mensal';
+export type ReportSubgroupId = ScopedReportType;
 
 interface ReportsCenterPanelProps {
   userName: string;
@@ -37,33 +43,231 @@ function getCurrentMonthIso(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function buildFallbackBaseReport(
-  userName: string,
-  friendName: string,
-  periodLabel: string,
-  overallConclusion: string
-): ChatReportData {
+/**
+ * Monta um payload estritamente filtrado para cada subgrupo de relatório
+ * (sem misturar blocos genéricos de outros módulos).
+ */
+export function buildScopedReportPayload(params: {
+  scope: ScopedReportType;
+  userName: string;
+  friendName: string;
+  nodes: NeuralNode[];
+  edges: NeuralEdge[];
+  chatReport?: ChatReportData | null;
+  selectedDay?: string;
+  selectedMonth?: string;
+}): ScopedPdfReportInput {
+  const { scope, userName, friendName, nodes, edges, chatReport, selectedDay, selectedMonth } =
+    params;
+
+  if (scope === 'treinos') {
+    const workoutNodes = nodes
+      .filter((n) => isGymWorkoutNode(n))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const confirmedWorkouts = workoutNodes.filter((n) => !isNodePending(n)).length;
+    const allMuscles = new Set<string>();
+    const workoutBlocks = workoutNodes.map((n, idx) => {
+      const analysis = analyzeWorkoutInput({ text: `${n.label} ${n.description ?? ''}` });
+      analysis.muscles.forEach((m) => allMuscles.add(m));
+      const statusLabel = isNodePending(n) ? 'Pendente' : 'Confirmado';
+      return `${idx + 1}. ${n.label} [${statusLabel}] — Data: ${formatNodeDateTime(
+        n.createdAt
+      )}\n   Exercícios: ${analysis.exercises.join(', ')}\n   Músculos: ${analysis.muscles.join(
+        ', '
+      )} | Calorias: ${analysis.calorieRange}\n   Benefício na ansiedade: ${
+        analysis.anxietyBenefit
+      }`;
+    });
+
+    return {
+      scope: 'treinos',
+      userName,
+      friendName,
+      periodLabel: 'Somente Treinos da Academia',
+      kpis: [
+        { label: 'Total de Treinos', value: String(workoutNodes.length) },
+        { label: 'Confirmados', value: String(confirmedWorkouts) },
+        { label: 'Grupos Musculares', value: String(allMuscles.size) },
+        {
+          label: 'Pendentes',
+          value: String(Math.max(0, workoutNodes.length - confirmedWorkouts)),
+        },
+      ],
+      sections: [
+        {
+          title: 'Histórico Exclusivo de Treinos da Academia',
+          body:
+            workoutBlocks.length > 0
+              ? workoutBlocks.join('\n\n')
+              : 'Nenhum treino de academia registrado ainda. Anexe a foto da sua ficha na aba Treinos da Academia.',
+          tone: 'emerald',
+        },
+      ],
+    };
+  }
+
+  if (scope === 'neural') {
+    const confirmedNodes = nodes.filter((n) => !isNodePending(n)).length;
+    const locations = Array.from(
+      new Set(
+        nodes
+          .map((n) => extractNodeLocation(n)?.name)
+          .filter((name): name is string => Boolean(name))
+      )
+    );
+    const nodeLines = nodes.slice(-25).map((n, idx) => {
+      const theme = NODE_CATEGORY_THEMES[n.type] ?? NODE_CATEGORY_THEMES.MOOD_CHECK;
+      const loc = extractNodeLocation(n);
+      const status = isNodePending(n) ? 'Pendente' : 'Confirmado';
+      return `${idx + 1}. [${theme.label}] ${n.label} (${status}) — ${formatNodeDateTime(
+        n.createdAt
+      )}${loc ? ` • Local: ${loc.name}` : ''}`;
+    });
+
+    return {
+      scope: 'neural',
+      userName,
+      friendName,
+      periodLabel: 'Estrutura e Histórico da Rede Neural 3D',
+      kpis: [
+        { label: 'Nós Mapeados', value: String(nodes.length) },
+        { label: 'Confirmados', value: String(confirmedNodes) },
+        { label: 'Conexões', value: String(edges.length) },
+        { label: 'Locais de Check-in', value: String(locations.length) },
+      ],
+      sections: [
+        {
+          title: 'Nós, Categorias, Locais e Selos de Confirmação',
+          body:
+            nodeLines.length > 0
+              ? nodeLines.join('\n')
+              : 'Nenhum nó registrado na Rede Neural 3D ainda.',
+          tone: 'indigo',
+        },
+        {
+          title: 'Locais de Check-in Mapeados',
+          body:
+            locations.length > 0
+              ? locations.join(', ')
+              : 'Nenhum local de check-in vinculado aos nós até o momento.',
+          tone: 'sky',
+        },
+      ],
+    };
+  }
+
+  if (scope === 'diario') {
+    const day = selectedDay || getTodayIsoDate();
+    const dayNodes = nodes.filter((n) => n.createdAt.slice(0, 10) === day);
+    const dayWorkouts = dayNodes.filter((n) => isGymWorkoutNode(n));
+    const anxiety = computeAnxietyIndex({ nodes: dayNodes });
+    const formattedDay = day.split('-').reverse().join('/');
+
+    return {
+      scope: 'diario',
+      userName,
+      friendName,
+      periodLabel: `Dia ${formattedDay}`,
+      kpis: [
+        { label: 'Eventos no Dia', value: String(dayNodes.length) },
+        { label: 'Treinos no Dia', value: String(dayWorkouts.length) },
+        { label: 'Confirmados', value: String(dayNodes.filter((n) => !isNodePending(n)).length) },
+        { label: 'Índice Ansiedade', value: `${anxiety.score}/100` },
+      ],
+      sections: [
+        {
+          title: `Registros Exclusivos de ${formattedDay}`,
+          body:
+            dayNodes.length > 0
+              ? dayNodes
+                  .map(
+                    (n, i) =>
+                      `${i + 1}. ${formatNodeDateTime(n.createdAt)} — ${n.label} (${
+                        isNodePending(n) ? 'Pendente' : 'Confirmado'
+                      })`
+                  )
+                  .join('\n')
+              : `Nenhum evento, check-in ou treino registrado especificamente em ${formattedDay}.`,
+          tone: 'sky',
+        },
+        {
+          title: 'Índice de Ansiedade & Recomendação do Dia',
+          body: `Nível percebido: ${anxiety.level} (${anxiety.score}/100).\n${anxiety.preventiveInsight}`,
+          tone: anxiety.level === 'alto' ? 'amber' : 'emerald',
+        },
+      ],
+    };
+  }
+
+  if (scope === 'mensal') {
+    const month = selectedMonth || getCurrentMonthIso();
+    const monthNodes = nodes.filter((n) => n.createdAt.slice(0, 7) === month);
+    const monthWorkouts = monthNodes.filter((n) => isGymWorkoutNode(n));
+    const activeDays = new Set(monthNodes.map((n) => n.createdAt.slice(0, 10))).size;
+    const [y, m] = month.split('-');
+    const formattedMonth = `${m}/${y}`;
+
+    return {
+      scope: 'mensal',
+      userName,
+      friendName,
+      periodLabel: `Mês ${formattedMonth}`,
+      kpis: [
+        { label: 'Registros no Mês', value: String(monthNodes.length) },
+        { label: 'Dias Ativos', value: String(activeDays) },
+        { label: 'Treinos no Mês', value: String(monthWorkouts.length) },
+        {
+          label: 'Confirmados',
+          value: String(monthNodes.filter((n) => !isNodePending(n)).length),
+        },
+      ],
+      sections: [
+        {
+          title: `Consolidado e Evolução de ${formattedMonth}`,
+          body:
+            monthNodes.length > 0
+              ? `Você manteve ${activeDays} dia(s) ativo(s) em ${formattedMonth}, com ${monthNodes.length} registro(s) totais e ${monthWorkouts.length} treino(s) de academia.`
+              : `Nenhum registro encontrado especificamente para o mês ${formattedMonth}.`,
+          tone: 'emerald',
+        },
+      ],
+    };
+  }
+
+  // Escopo 'geral': panorama completo da jornada
+  const anxiety = computeAnxietyIndex({ nodes });
+  const workouts = nodes.filter((n) => isGymWorkoutNode(n));
+  const confirmed = nodes.filter((n) => !isNodePending(n)).length;
+
   return {
-    generatedAt: new Date().toISOString(),
-    periodLabel,
+    scope: 'geral',
     userName,
     friendName,
-    totalMessages: 0,
-    totalAudioMessages: 0,
-    totalCrisisMessages: 0,
-    totalPanicActivations: 0,
-    topTriggers: [],
-    practicalSuggestions: {
-      filmes: [],
-      livros: [],
-      musicas: [],
-      exercicios: ['Respiração 4-7-8 (2 minutos)'],
-      caminhadas: ['Caminhada leve ao ar livre'],
-    },
-    overallConclusion,
-    disclaimer:
-      'Relatório de apoio emocional do Respira. Não substitui avaliação ou acompanhamento profissional.',
-    days: [],
+    periodLabel: 'Panorama Geral Consolidado',
+    kpis: [
+      { label: 'Nós na Rede', value: String(nodes.length) },
+      { label: 'Confirmados', value: String(confirmed) },
+      { label: 'Treinos', value: String(workouts.length) },
+      { label: 'Índice Ansiedade', value: `${anxiety.score}/100` },
+    ],
+    sections: [
+      {
+        title: 'Visão Integrada de Bem-Estar e Ansiedade',
+        body: `${
+          chatReport?.overallConclusion ??
+          'Panorama consolidado das suas rotinas, treinos, check-ins e prevenção de crises no Respira.'
+        }\n\nÍndice atual de ansiedade: ${anxiety.score}/100 (${anxiety.level}). ${
+          anxiety.preventiveInsight
+        }`,
+        tone: 'sky',
+      },
+      {
+        title: 'Resumo de Rotinas, Treinos e Rede Neural',
+        body: `Total de ${nodes.length} nó(s) e ${edges.length} conexão(ões) mapeadas, incluindo ${workouts.length} treino(s) de academia e ${confirmed} atividade(s) confirmada(s).`,
+        tone: 'emerald',
+      },
+    ],
   };
 }
 
@@ -79,101 +283,25 @@ export function ReportsCenterPanel({ userName, friendName }: ReportsCenterPanelP
     setStatusMessage(null);
 
     try {
-      let filter: { startDate?: string; endDate?: string } | undefined;
-      let periodLabel = 'Todos os dias registrados';
-
-      if (subgroup === 'diario' && selectedDay) {
-        filter = { startDate: selectedDay, endDate: selectedDay };
-        periodLabel = `Relatório Diário — ${selectedDay.split('-').reverse().join('/')}`;
-      } else if (subgroup === 'mensal' && /^\d{4}-\d{2}$/.test(selectedMonth)) {
-        const [y, m] = selectedMonth.split('-').map(Number);
-        const lastDay = new Date(y, m, 0).getDate();
-        filter = {
-          startDate: `${selectedMonth}-01`,
-          endDate: `${selectedMonth}-${String(lastDay).padStart(2, '0')}`,
-        };
-        periodLabel = `Relatório Mensal — ${String(m).padStart(2, '0')}/${y}`;
-      } else if (subgroup === 'treinos') {
-        periodLabel = 'Relatório de Treinos da Academia';
-      } else if (subgroup === 'neural') {
-        periodLabel = 'Relatório da Rede Neural 3D';
-      } else {
-        periodLabel = 'Relatório Geral Consolidado';
-      }
-
-      const [chatRes, graphRes] = await Promise.all([
-        api.getChatReportData(filter).catch(() => null),
+      const [graphRes, chatRes] = await Promise.all([
         api.getNeuralGraph({ limit: 200 }).catch(() => null),
+        subgroup === 'geral'
+          ? api.getChatReportData().catch(() => null)
+          : Promise.resolve(null),
       ]);
 
-      const allNodes: NeuralNode[] = graphRes?.nodes ?? [];
-      let scopedNodes = allNodes;
+      const payload = buildScopedReportPayload({
+        scope: subgroup,
+        userName,
+        friendName,
+        nodes: graphRes?.nodes ?? [],
+        edges: graphRes?.edges ?? [],
+        chatReport: chatRes?.report ?? null,
+        selectedDay,
+        selectedMonth,
+      });
 
-      if (subgroup === 'treinos') {
-        scopedNodes = allNodes.filter((n) => isGymWorkoutNode(n));
-      } else if (subgroup === 'diario' && selectedDay) {
-        scopedNodes = allNodes.filter((n) => n.createdAt.slice(0, 10) === selectedDay);
-      } else if (subgroup === 'mensal' && selectedMonth) {
-        scopedNodes = allNodes.filter((n) => n.createdAt.slice(0, 7) === selectedMonth);
-      }
-
-      const anxiety = computeAnxietyIndex({ nodes: scopedNodes });
-      const topLocations = Array.from(
-        new Set(
-          scopedNodes
-            .map((n) => extractNodeLocation(n)?.name)
-            .filter((name): name is string => Boolean(name))
-        )
-      );
-      const biaHighlights = scopedNodes
-        .filter((n) => {
-          const meta = (n.metadata ?? {}) as Record<string, unknown>;
-          return meta.source === 'agent_conversation' || meta.source === 'chat_session';
-        })
-        .slice(-4)
-        .map((n) => n.label);
-
-      const confirmedCount = scopedNodes.filter((n) => !isNodePending(n)).length;
-
-      let customConclusion =
-        chatRes?.report.overallConclusion ??
-        'Visão consolidada do seu acompanhamento emocional, rotinas e prevenção de ansiedade no Respira.';
-
-      if (subgroup === 'treinos') {
-        const workoutSummaries = scopedNodes.slice(0, 5).map((n) => {
-          const analyzed = analyzeWorkoutInput({
-            text: `${n.label} ${n.description ?? ''}`,
-          });
-          return `${n.label} (${n.createdAt.slice(0, 10)} • ${analyzed.calorieRange} • Músculos: ${analyzed.muscles.join(', ')})`;
-        });
-        customConclusion =
-          workoutSummaries.length > 0
-            ? `Treinos registrados no período (${scopedNodes.length}): ${workoutSummaries.join('; ')}. Benefício geral: liberação de endorfina e redução do estresse acumulado.`
-            : 'Nenhum treino de academia registrado ainda. Anexe uma foto de treino na aba Treinos da Academia para enriquecer este relatório.';
-      } else if (subgroup === 'neural') {
-        customConclusion = `Mapa da Rede Neural 3D: ${scopedNodes.length} nó(s) mapeado(s), ${confirmedCount} confirmado(s) com selo verde e ${graphRes?.edges.length ?? 0} conexão(ões) sináptica(s).`;
-      }
-
-      const reportToExport: ChatReportData = chatRes?.report
-        ? {
-            ...chatRes.report,
-            periodLabel,
-            overallConclusion: customConclusion,
-          }
-        : buildFallbackBaseReport(userName, friendName, periodLabel, customConclusion);
-
-      const neuralContext: PdfNeuralReportContext = {
-        totalNodes: scopedNodes.length,
-        totalEdges: graphRes?.edges.length ?? 0,
-        confirmedRoutinesCount: confirmedCount,
-        topLocations,
-        biaCrossHighlights: biaHighlights,
-        anxietyScore: anxiety.score,
-        anxietyLevel: anxiety.level,
-        preventiveInsight: anxiety.preventiveInsight,
-      };
-
-      const fileName = generateAndDownloadChatReportPdf(reportToExport, neuralContext);
+      const fileName = generateScopedReportPdf(payload);
       setStatusMessage(`PDF "${fileName}" gerado com o ícone oficial do Respira!`);
     } catch {
       setStatusMessage('Não foi possível gerar o relatório agora. Tente novamente.');
@@ -192,35 +320,35 @@ export function ReportsCenterPanel({ userName, friendName }: ReportsCenterPanelP
     {
       id: 'geral',
       title: 'Relatório Geral',
-      description: 'Visão consolidada de bem-estar, rotinas, índice de ansiedade e insights.',
+      description: 'Panorama completo de bem-estar, ansiedade, rotinas, treinos e rede neural.',
       icon: FileText,
       accent: 'text-sky-600 bg-sky-50 border-sky-200',
     },
     {
       id: 'treinos',
       title: 'Relatório de Treinos',
-      description: 'Histórico de treinos anexados, exercícios, músculos, calorias e alívio na ansiedade.',
+      description: 'Exclusivo de treinos: exercícios, músculos, calorias e alívio na ansiedade.',
       icon: Dumbbell,
       accent: 'text-emerald-700 bg-emerald-50 border-emerald-200',
     },
     {
       id: 'neural',
       title: 'Relatórios da Rede Neural',
-      description: 'Nós, conexões, selos de confirmação, locais exatos e cruzamentos com a Bia.',
+      description: 'Exclusivo de nós: categorias, locais de check-in, confirmações e conexões.',
       icon: Brain,
       accent: 'text-indigo-700 bg-indigo-50 border-indigo-200',
     },
     {
       id: 'diario',
       title: 'Relatório Diário',
-      description: 'Resumo detalhado dos eventos, treinos e reflexões do dia selecionado.',
+      description: 'Filtrado estritamente para os eventos e índice do dia selecionado.',
       icon: Calendar,
       accent: 'text-cyan-700 bg-cyan-50 border-cyan-200',
     },
     {
       id: 'mensal',
       title: 'Relatório Mensal',
-      description: 'Evolução consolidada de todo o mês selecionado para acompanhamento contínuo.',
+      description: 'Consolidado estrito de métricas, frequência e evolução do mês selecionado.',
       icon: CalendarDays,
       accent: 'text-teal-700 bg-teal-50 border-teal-200',
     },
@@ -229,8 +357,8 @@ export function ReportsCenterPanel({ userName, friendName }: ReportsCenterPanelP
   return (
     <div data-testid="reports-center-panel" className="space-y-4">
       <div className="rounded-2xl border border-calm-200 bg-calm-50/70 p-4 text-xs text-slate-700">
-        Todos os relatórios incluem o <strong>ícone oficial do Respira</strong> no cabeçalho,
-        quebra de linha limpa e download direto em PDF.
+        Cada relatório contém <strong>exclusivamente os dados do seu escopo</strong>, com o{' '}
+        <strong>ícone oficial do Respira</strong> no cabeçalho e download direto em PDF.
       </div>
 
       {statusMessage && (

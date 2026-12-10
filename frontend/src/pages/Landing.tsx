@@ -2,10 +2,13 @@ import {
   AlertCircle,
   ArrowRight,
   Brain,
+  Check,
   Compass,
+  Copy,
   FileText,
   Home as HomeIcon,
   LogIn,
+  Mail,
   MessageCircleHeart,
   ShieldAlert,
   Sparkles,
@@ -47,7 +50,30 @@ const PILLARS = [
 ];
 
 export function Landing() {
-  const [activeSection, setActiveSection] = useState<'top' | 'como-funciona'>('top');
+  const [activeSection, setActiveSection] = useState<'top' | 'como-funciona' | 'contato'>('top');
+  const [copiedEmail, setCopiedEmail] = useState(false);
+
+  const SUPPORT_EMAIL = 'gustavogeraldo14@gmail.com';
+
+  const handleCopyEmail = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(SUPPORT_EMAIL);
+      }
+      setCopiedEmail(true);
+      window.setTimeout(() => setCopiedEmail(false), 2500);
+    } catch {
+      setCopiedEmail(true);
+    }
+  };
+
+  const scrollToContact = () => {
+    setActiveSection('contato');
+    const el = document.getElementById('contato');
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   useEffect(() => {
     const handleScroll = () => {
@@ -131,6 +157,21 @@ export function Landing() {
               <Sparkles className="h-4 w-4 shrink-0" />
               <span className="hidden md:inline">Como funciona</span>
               <span className="md:hidden">Sobre</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={scrollToContact}
+              data-testid="landing-nav-contact"
+              aria-current={activeSection === 'contato' ? 'page' : undefined}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 sm:text-sm ${
+                activeSection === 'contato'
+                  ? 'bg-[#E0F2FE] text-[#0369A1] shadow-sm'
+                  : 'text-[#334155] hover:bg-[#F0F9FF] hover:text-[#0F172A]'
+              }`}
+            >
+              <Mail className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Contato</span>
             </button>
           </nav>
 
@@ -436,6 +477,62 @@ export function Landing() {
             </div>
           </div>
         </section>
+        {/* 8. Seção de Contato, Suporte e Autoria */}
+        <section
+          id="contato"
+          data-testid="landing-contact-section"
+          className="scroll-mt-24 mx-auto max-w-6xl px-4 pb-12 sm:px-6"
+        >
+          <div className="flex flex-col justify-between gap-4 rounded-3xl border border-[#BAE6FD]/80 bg-[#FFFFFF]/95 p-6 shadow-sm sm:flex-row sm:items-center">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#0284C7]">
+                <Mail className="h-3.5 w-3.5" />
+                Contato &amp; Suporte
+              </span>
+              <h2 className="text-lg font-extrabold text-[#0F172A]">
+                Dúvidas, sugestões ou encontrou algum problema?
+              </h2>
+              <p className="text-xs text-[#475569]">
+                Fale diretamente por e-mail para suporte técnico ou feedback sobre o Respira.
+              </p>
+              <p
+                data-testid="landing-author-credit"
+                className="pt-1 text-xs font-bold text-[#1E3A8A]"
+              >
+                Autor: Gustavo Geraldo
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                data-testid="landing-contact-email"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#E0F2FE] px-4 py-2 text-xs font-extrabold text-[#0369A1] transition hover:bg-[#BAE6FD]"
+              >
+                <Mail className="h-4 w-4 shrink-0" />
+                <span>{SUPPORT_EMAIL}</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => void handleCopyEmail()}
+                data-testid="landing-copy-email-button"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#BAE6FD] bg-[#FFFFFF] px-3.5 py-2 text-xs font-bold text-[#1E3A8A] transition hover:bg-[#F0F9FF]"
+              >
+                {copiedEmail ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>Copiado!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copiar e-mail</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </section>
       </main>
 
       {/* Rodapé Minimalista */}
@@ -444,6 +541,7 @@ export function Landing() {
           <div className="flex items-center gap-2">
             <RespiraLogo size={22} />
             <span className="font-bold text-[#0F172A]">Respira</span>
+            <span className="text-[#64748B]">• Autor: Gustavo Geraldo</span>
           </div>
           <p>Apoio emocional gratuito 24h no Brasil: CVV — ligue 188.</p>
         </div>

@@ -475,12 +475,17 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     const volumeSlider = screen.getByLabelText('Volume do som ambiente');
     expect(volumeSlider).toBeInTheDocument();
 
-    // Testa engine de canto de pássaros (pause / mute / volume)
-    const birdEngine = new NeuralAmbientAudioEngine();
-    birdEngine.setVolume(0.3);
-    birdEngine.setMuted(true);
-    expect(birdEngine.getState()).toEqual({ isPlaying: false, isMuted: true, volume: 0.3 });
-    birdEngine.dispose();
+    // Testa engine de som ambiente pré-definido (mudo / volume / preset) sem canto de pássaros
+    const ambientEngine = new NeuralAmbientAudioEngine();
+    ambientEngine.setVolume(0.3);
+    ambientEngine.setMuted(true);
+    expect(ambientEngine.getState()).toEqual({
+      isPlaying: false,
+      isMuted: true,
+      volume: 0.3,
+      preset: 'mute',
+    });
+    ambientEngine.dispose();
 
     await user.click(screen.getByRole('button', { name: /Sincronizar Rotina/i }));
     await waitFor(() => {

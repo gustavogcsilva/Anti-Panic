@@ -1,230 +1,267 @@
 /**
- * Sintetizador de canto de pássaros suave e relaxante (Web Audio API) para a Rede Neural 3D.
- * - Zero arquivos externos pesados (funciona offline e sem falhas de build)
- * - Modulação orgânica de frequência (pitch glide + vibrato sutil), envelope suave sem cliques
- *   e pausas naturais aleatórias entre chamados (1.8s a 4.4s)
- * - Volume máximo seguro (teto 0.22) e respeito ao bloqueio de autoplay do navegador
+ * Sintetizador de ambientes sonoros calmos (Web Audio API) para a Rede Neural 3D.
+ * 100% leve, offline-ready, sem som de pássaros e com opção de Mudo salva em localStorage.
  */
 
-const MAX_SAFE_GAIN = 0.22;
+export type AmbientSoundPreset = 'mute' | 'soft_pad' | 'light_rain' | 'calm_breeze';
+
+export interface AmbientSoundPresetOption {
+  id: AmbientSoundPreset;
+  label: string;
+  shortLabel: string;
+}
+
+export const AMBIENT_SOUND_PRESETS: AmbientSoundPresetOption[] = [
+  { id: 'mute', label: 'Mudo (Silencioso)', shortLabel: 'Mudo' },
+  { id: 'soft_pad', label: 'Frequência Suave / Pad Calmo', shortLabel: 'Pad Calmo' },
+  { id: 'light_rain', label: 'Chuva Leve / Ruído Rosa Suave', shortLabel: 'Chuva Leve' },
+  { id: 'calm_breeze', label: 'Brisa / Respiração Guiada', shortLabel: 'Brisa Guiada' },
+];
+
+const AMBIENT_PRESET_STORAGE_KEY = 'respira_neural_ambient_preset';
+
+export function getSavedAmbientPreset(): AmbientSoundPreset {
+  if (typeof window === 'undefined') return 'mute';
+  try {
+    const raw = window.localStorage.getItem(AMBIENT_PRESET_STORAGE_KEY);
+    if (
+      raw === 'mute' ||
+      raw === 'soft_pad' ||
+      raw === 'light_rain' ||
+      raw === 'calm_breeze'
+    ) {
+      return raw;
+    }
+    return 'mute';
+  } catch {
+    return 'mute';
+  }
+}
+
+export function saveAmbientPreset(preset: AmbientSoundPreset): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(AMBIENT_PRESET_STORAGE_KEY, preset);
+  } catch {
+    // Ignora cota de localStorage
+  }
+}
 
 export class NeuralAmbientAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private filterNode: BiquadFilterNode | null = null;
-  private chirpTimerId: number | null = null;
+  private activeNodes: AudioNode[] = [];
+  private activeStoppables: Array<{ stop: () => void }> = [];
   private isPlaying = false;
-  private isMuted = false;
-  private volume = 0.45; // 0..1 mapeado para 0..MAX_SAFE_GAIN
+  private isMuted = true;
+  private preset: AmbientSoundPreset = 'mute';
+  private volume = 0.35;
 
   public static isSupported(): boolean {
     if (typeof window === 'undefined') return false;
-    return Boolean(
-      window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    );
+    const w = window as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    return Boolean(w.AudioContext || w.webkitAudioContext);
   }
 
   private ensureContext(): AudioContext | null {
     if (!NeuralAmbientAudioEngine.isSupported()) return null;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx();
-    }
+    if (this.ctx) return this.ctx;
+    const w = window as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const AudioCtx = w.AudioContext || w.webkitAudioContext;
+    if (!AudioCtx) return null;
+
+    this.ctx = new AudioCtx();
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.gain.value = 0;
+    this.masterGain.connect(this.ctx.destination);
     return this.ctx;
   }
 
-  private computeTargetGain(): number {
-    if (this.isMuted || !this.isPlaying) return 0.0001;
-    const clamped = Math.max(0, Math.min(1, this.volume));
-    return Math.max(0.0001, clamped * MAX_SAFE_GAIN);
+  private stopActiveSources(): void {
+    for (const s of this.activeStoppables) {
+      try {
+        s.stop();
+      } catch {
+        // Já parado
+      }
+    }
+    for (const node of this.activeNodes) {
+      try {
+        node.disconnect();
+      } catch {
+        // Já desconectado
+      }
+    }
+    this.activeStoppables = [];
+    this.activeNodes = [];
   }
 
-  private ensureMasterChain(ctx: AudioContext): void {
-    if (this.masterGain && this.filterNode) return;
+  private buildPresetGraph(ctx: AudioContext, master: GainNode, preset: AmbientSoundPreset): void {
+    this.stopActiveSources();
+    if (preset === 'mute') return;
+
+    if (preset === 'soft_pad') {
+      // Frequência suave / Pad calmo (duas senoides harmônicas graves/médias muito leves)
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.value = 174; // tom suave grave
+      osc2.type = 'sine';
+      osc2.frequency.value = 261.63; // quinta harmônica suave
+      subGain.gain.value = 0.12;
+      osc1.connect(subGain);
+      osc2.connect(subGain);
+      subGain.connect(master);
+      osc1.start();
+      osc2.start();
+      this.activeStoppables.push(osc1, osc2);
+      this.activeNodes.push(osc1, osc2, subGain);
+      return;
+    }
+
+    // Buffer de ruído rosa filtrado para Chuva Leve ou Brisa Guiada
+    const bufferSize = ctx.sampleRate * 3;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < bufferSize; i += 1) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.099046;
+      b1 = 0.963 * b1 + white * 0.2965164;
+      b2 = 0.57 * b2 + white * 1.0526913;
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.06;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2400, ctx.currentTime);
-    filter.Q.setValueAtTime(0.7, ctx.currentTime);
+    filter.frequency.value = preset === 'light_rain' ? 750 : 420;
 
-    const master = ctx.createGain();
-    master.gain.setValueAtTime(0.0001, ctx.currentTime);
+    const subGain = ctx.createGain();
+    subGain.gain.value = preset === 'light_rain' ? 0.25 : 0.22;
 
-    filter.connect(master);
-    master.connect(ctx.destination);
+    noise.connect(filter);
+    filter.connect(subGain);
+    subGain.connect(master);
 
-    this.filterNode = filter;
-    this.masterGain = master;
-  }
-
-  private clearChirpTimer(): void {
-    if (this.chirpTimerId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.chirpTimerId);
-      this.chirpTimerId = null;
+    if (preset === 'calm_breeze') {
+      // LFO lento (~0.12 Hz = ~8s por ciclo de respiração)
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.type = 'sine';
+      lfo.frequency.value = 0.12;
+      lfoGain.gain.value = 0.1;
+      lfo.connect(lfoGain);
+      lfoGain.connect(subGain.gain);
+      lfo.start();
+      this.activeStoppables.push(lfo);
+      this.activeNodes.push(lfo, lfoGain);
     }
+
+    noise.start();
+    this.activeStoppables.push(noise);
+    this.activeNodes.push(noise, filter, subGain);
   }
 
-  /**
-   * Emite uma frase curta de canto de pássaro com 1 a 3 notas orgânicas,
-   * modulação suave de frequência e envelope exponencial sem estridência.
-   */
-  private triggerBirdPhrase(): void {
-    if (!this.isPlaying || this.isMuted || !this.ctx || !this.filterNode) return;
-    if (this.ctx.state !== 'running') return;
+  public async setPreset(preset: AmbientSoundPreset): Promise<boolean> {
+    this.preset = preset;
+    saveAmbientPreset(preset);
 
-    const ctx = this.ctx;
-    const baseTime = ctx.currentTime + 0.04;
-    const noteCount = 1 + Math.floor(Math.random() * 3); // 1 a 3 notas por chamado
-    const baseFreq = 1150 + Math.random() * 650; // Faixa suave e calorosa (1150–1800 Hz)
-
-    let cursor = baseTime;
-    for (let i = 0; i < noteCount; i += 1) {
-      const duration = 0.09 + Math.random() * 0.11; // 90ms a 200ms
-      const startFreq = baseFreq * (1 + (Math.random() - 0.35) * 0.18);
-      const endFreq = startFreq * (Math.random() > 0.4 ? 1.18 : 0.86);
-
-      const osc = ctx.createOscillator();
-      const noteGain = ctx.createGain();
-      const vibrato = ctx.createOscillator();
-      const vibratoDepth = ctx.createGain();
-
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(startFreq, cursor);
-      osc.frequency.exponentialRampToValueAtTime(
-        Math.max(600, Math.min(2300, endFreq)),
-        cursor + duration
-      );
-
-      // Vibrato orgânico sutil
-      vibrato.type = 'sine';
-      vibrato.frequency.setValueAtTime(24 + Math.random() * 14, cursor);
-      vibratoDepth.gain.setValueAtTime(28 + Math.random() * 20, cursor);
-      vibrato.connect(vibratoDepth);
-      vibratoDepth.connect(osc.frequency);
-
-      // Envelope suave (sem cliques nem picos estridentes)
-      noteGain.gain.setValueAtTime(0.0001, cursor);
-      noteGain.gain.exponentialRampToValueAtTime(0.32, cursor + duration * 0.3);
-      noteGain.gain.exponentialRampToValueAtTime(0.0001, cursor + duration);
-
-      osc.connect(noteGain);
-      noteGain.connect(this.filterNode);
-
-      osc.start(cursor);
-      vibrato.start(cursor);
-      osc.stop(cursor + duration + 0.02);
-      vibrato.stop(cursor + duration + 0.02);
-
-      cursor += duration + 0.06 + Math.random() * 0.09;
+    if (preset === 'mute') {
+      this.setMuted(true);
+      this.pause();
+      return false;
     }
-  }
 
-  private scheduleNextBirdPhrase(): void {
-    this.clearChirpTimer();
-    if (!this.isPlaying || this.isMuted || typeof window === 'undefined') return;
-
-    const pauseMs = 1800 + Math.floor(Math.random() * 2600); // Pausas naturais de 1.8s a 4.4s
-    this.chirpTimerId = window.setTimeout(() => {
-      this.triggerBirdPhrase();
-      this.scheduleNextBirdPhrase();
-    }, pauseMs);
+    this.isMuted = false;
+    return this.start();
   }
 
   public async start(): Promise<boolean> {
-    const ctx = this.ensureContext();
-    if (!ctx) return false;
-
-    try {
-      this.ensureMasterChain(ctx);
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
-      }
-      if (ctx.state !== 'running') {
-        return false;
-      }
-
-      this.isPlaying = true;
-      if (this.masterGain) {
-        const now = ctx.currentTime;
-        this.masterGain.gain.cancelScheduledValues(now);
-        this.masterGain.gain.setValueAtTime(Math.max(0.0001, this.masterGain.gain.value), now);
-        this.masterGain.gain.linearRampToValueAtTime(this.computeTargetGain(), now + 0.6);
-      }
-
-      if (!this.isMuted) {
-        this.triggerBirdPhrase();
-        this.scheduleNextBirdPhrase();
-      }
-      return true;
-    } catch {
+    if (this.preset === 'mute' || this.isMuted) {
+      this.isPlaying = false;
       return false;
     }
+
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return false;
+
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        return false;
+      }
+    }
+
+    this.buildPresetGraph(ctx, this.masterGain, this.preset);
+    this.masterGain.gain.setTargetAtTime(this.volume, ctx.currentTime, 0.25);
+    this.isPlaying = true;
+    return true;
   }
 
   public pause(): void {
     this.isPlaying = false;
-    this.clearChirpTimer();
     if (this.ctx && this.masterGain) {
-      const now = this.ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setValueAtTime(Math.max(0.0001, this.masterGain.gain.value), now);
-      this.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.3);
+      this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
     }
+    this.stopActiveSources();
   }
 
   public setMuted(muted: boolean): void {
     this.isMuted = muted;
     if (muted) {
-      this.clearChirpTimer();
-    } else if (this.isPlaying) {
-      this.triggerBirdPhrase();
-      this.scheduleNextBirdPhrase();
+      this.isPlaying = false;
+      this.stopActiveSources();
     }
     if (this.ctx && this.masterGain) {
-      const now = this.ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.linearRampToValueAtTime(this.computeTargetGain(), now + 0.25);
+      this.masterGain.gain.setTargetAtTime(
+        muted ? 0 : this.volume,
+        this.ctx.currentTime,
+        0.15
+      );
     }
   }
 
-  public setVolume(normalizedVolume: number): void {
-    this.volume = Math.max(0, Math.min(1, normalizedVolume));
-    if (this.volume > 0 && this.isMuted) {
-      this.isMuted = false;
-      if (this.isPlaying) {
-        this.scheduleNextBirdPhrase();
-      }
-    }
-    if (this.ctx && this.masterGain && this.isPlaying) {
-      const now = this.ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.linearRampToValueAtTime(this.computeTargetGain(), now + 0.15);
+  public setVolume(value: number): void {
+    this.volume = Math.max(0, Math.min(1, value));
+    if (this.ctx && this.masterGain && !this.isMuted && this.isPlaying) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.15);
     }
   }
 
-  public getState(): { isPlaying: boolean; isMuted: boolean; volume: number } {
+  public getState(): {
+    isPlaying: boolean;
+    isMuted: boolean;
+    volume: number;
+    preset: AmbientSoundPreset;
+  } {
     return {
       isPlaying: this.isPlaying,
       isMuted: this.isMuted,
       volume: this.volume,
+      preset: this.preset,
     };
   }
 
   public dispose(): void {
-    this.isPlaying = false;
-    this.clearChirpTimer();
+    this.pause();
     if (this.ctx) {
-      try {
-        void this.ctx.close();
-      } catch {
-        // Ignora
-      }
+      void this.ctx.close().catch(() => {});
       this.ctx = null;
+      this.masterGain = null;
     }
-    this.masterGain = null;
-    this.filterNode = null;
   }
 }

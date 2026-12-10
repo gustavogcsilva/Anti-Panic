@@ -16,7 +16,15 @@ import { ThemeProvider } from '../contexts/ThemeContext';
 import { Landing } from '../pages/Landing';
 import { Login } from '../pages/Login';
 import { Preferences } from '../pages/Preferences';
-import { ReportsCenterPanel } from '../components/reports/ReportsCenterPanel';
+import {
+  buildScopedReportPayload,
+  ReportsCenterPanel,
+} from '../components/reports/ReportsCenterPanel';
+import {
+  getSavedAmbientPreset,
+  NeuralAmbientAudioEngine,
+  saveAmbientPreset,
+} from '../services/neuralAmbientAudio';
 import {
   resolveWorkoutReferenceIso,
   WorkoutDateSelector,
@@ -827,5 +835,123 @@ describe('Menu Completo da Área Logada, 5 Subgrupos de Relatórios PDF e Data d
     );
     fireEvent.click(screen.getByTestId('workout-date-yesterday'));
     expect(onPreset).toHaveBeenCalledWith('yesterday');
+  });
+});
+
+describe('Relatórios Estritamente Direcionados, Contato/Autoria na Landing e Seletor de Som Ambiente sem Pássaros', () => {
+  it('filtra estritamente cada tipo de relatório (Treinos, Nós, Geral, Diário e Mensal) sem misturar escopos', () => {
+    const sampleNodes = [
+      {
+        id: 'w-1',
+        type: 'HABIT' as const,
+        label: 'Treino Academia: Supino e Remada',
+        description: 'Treino excelente.',
+        intensity: 8,
+        createdAt: '2026-12-09T18:00:00.000Z',
+        metadata: { status: 'confirmed', category: 'gym_workout' },
+      },
+      {
+        id: 't-1',
+        type: 'TRIGGER' as const,
+        label: 'Reunião tensa no escritório',
+        description: 'Pressão de prazos.',
+        intensity: 7,
+        createdAt: '2026-12-10T10:00:00.000Z',
+        metadata: {
+          status: 'confirmed',
+          location: { name: 'Escritório Central' },
+        },
+      },
+      {
+        id: 'm-old',
+        type: 'MOOD_CHECK' as const,
+        label: 'Check-in de novembro',
+        description: 'Dia calmo.',
+        intensity: 4,
+        createdAt: '2026-11-15T09:00:00.000Z',
+        metadata: { status: 'confirmed' },
+      },
+    ];
+
+    const treinos = buildScopedReportPayload({
+      scope: 'treinos',
+      userName: 'Maria',
+      friendName: 'Bia',
+      nodes: sampleNodes,
+      edges: [],
+    });
+    expect(treinos.sections[0].body).toContain('Treino Academia: Supino e Remada');
+    expect(treinos.sections[0].body).not.toContain('Reunião tensa no escritório');
+
+    const neural = buildScopedReportPayload({
+      scope: 'neural',
+      userName: 'Maria',
+      friendName: 'Bia',
+      nodes: sampleNodes,
+      edges: [],
+    });
+    expect(neural.sections[0].body).toContain('Reunião tensa no escritório');
+    expect(neural.sections[1].body).toContain('Escritório Central');
+
+    const diario = buildScopedReportPayload({
+      scope: 'diario',
+      userName: 'Maria',
+      friendName: 'Bia',
+      nodes: sampleNodes,
+      edges: [],
+      selectedDay: '2026-12-10',
+    });
+    expect(diario.sections[0].body).toContain('Reunião tensa no escritório');
+    expect(diario.sections[0].body).not.toContain('Treino Academia: Supino e Remada');
+
+    const mensal = buildScopedReportPayload({
+      scope: 'mensal',
+      userName: 'Maria',
+      friendName: 'Bia',
+      nodes: sampleNodes,
+      edges: [],
+      selectedMonth: '2026-11',
+    });
+    expect(mensal.kpis[0].value).toBe('1');
+    expect(mensal.periodLabel).toBe('Mês 11/2026');
+
+    const geral = buildScopedReportPayload({
+      scope: 'geral',
+      userName: 'Maria',
+      friendName: 'Bia',
+      nodes: sampleNodes,
+      edges: [],
+    });
+    expect(geral.kpis[0].value).toBe('3');
+  });
+
+  it('exibe e-mail de suporte gustavogeraldo14@gmail.com e autoria Gustavo Geraldo na Landing Page', () => {
+    render(
+      <MemoryRouter>
+        <Landing />
+      </MemoryRouter>
+    );
+
+    const emailLink = screen.getByTestId('landing-contact-email');
+    expect(emailLink.getAttribute('href')).toBe('mailto:gustavogeraldo14@gmail.com');
+    expect(emailLink.textContent).toContain('gustavogeraldo14@gmail.com');
+    expect(screen.getByTestId('landing-author-credit').textContent).toContain(
+      'Autor: Gustavo Geraldo'
+    );
+  });
+
+  it('remove som de pássaros e permite alternar entre presets sonoros e Mudo com persistência', async () => {
+    saveAmbientPreset('mute');
+    expect(getSavedAmbientPreset()).toBe('mute');
+
+    const engine = new NeuralAmbientAudioEngine();
+    await engine.setPreset('light_rain');
+    expect(getSavedAmbientPreset()).toBe('light_rain');
+    expect(engine.getState().preset).toBe('light_rain');
+
+    await engine.setPreset('mute');
+    expect(getSavedAmbientPreset()).toBe('mute');
+    expect(engine.getState().isMuted).toBe(true);
+    engine.dispose();
   });
 });

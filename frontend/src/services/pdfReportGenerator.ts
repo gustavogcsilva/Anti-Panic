@@ -749,3 +749,265 @@ export function generateAndDownloadChatReportPdf(
   doc.save(fileName);
   return fileName;
 }
+
+export type ScopedReportType = 'geral' | 'treinos' | 'neural' | 'diario' | 'mensal';
+
+export interface ScopedReportSection {
+  title: string;
+  body: string;
+  tone?: 'sky' | 'emerald' | 'indigo' | 'amber' | 'slate';
+}
+
+export interface ScopedPdfReportInput {
+  scope: ScopedReportType;
+  userName: string;
+  friendName: string;
+  periodLabel: string;
+  generatedAt?: string;
+  kpis: Array<{ label: string; value: string }>;
+  sections: ScopedReportSection[];
+}
+
+/**
+ * Gera e baixa um relatório PDF estritamente direcionado ao escopo escolhido
+ * (Treinos, Nós/Rede Neural, Geral, Diário ou Mensal), sempre com o ícone oficial do Respira.
+ */
+export function generateScopedReportPdf(input: ScopedPdfReportInput): string {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 15;
+  const contentWidth = pageWidth - marginX * 2;
+  const topMarginY = 16;
+  const bottomLimitY = pageHeight - 20;
+  let cursorY = topMarginY;
+
+  const generatedIso = input.generatedAt ?? new Date().toISOString();
+  const emittedAt = new Date(generatedIso).toLocaleString('pt-BR');
+
+  const scopeTitles: Record<ScopedReportType, string> = {
+    geral: 'Respira — Relatório Geral de Bem-Estar',
+    treinos: 'Respira — Relatório de Treinos da Academia',
+    neural: 'Respira — Relatório de Nós (Rede Neural 3D)',
+    diario: 'Respira — Relatório Diário',
+    mensal: 'Respira — Relatório Mensal',
+  };
+
+  const splitText = (text: string, maxWidthMm: number): string[] => {
+    const clean = (text || '').replace(/\r\n/g, '\n').trim();
+    if (!clean) return ['—'];
+    const out: string[] = [];
+    for (const para of clean.split('\n')) {
+      const t = para.trim();
+      if (!t) {
+        out.push('');
+      } else {
+        out.push(...(doc.splitTextToSize(t, maxWidthMm) as string[]));
+      }
+    }
+    return out.length > 0 ? out : ['—'];
+  };
+
+  // Cabeçalho com ícone vetorial oficial do Respira
+  const logoSizeMm = 14;
+  const textStartX = marginX + 6 + logoSizeMm + 4.5;
+  const headerInnerWidth = contentWidth - (logoSizeMm + 16.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  const titleLines = splitText(scopeTitles[input.scope], headerInnerWidth);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  const metaLines = splitText(
+    `Usuário(a): ${input.userName}  •  Escopo: ${input.periodLabel}`,
+    headerInnerWidth
+  );
+  const headerHeight = Math.max(
+    logoSizeMm + 12,
+    8 + titleLines.length * 5.8 + metaLines.length * 4.6 + 7
+  );
+
+  doc.setFillColor(15, 23, 42);
+  doc.roundedRect(marginX, cursorY, contentWidth, headerHeight, 3, 3, 'F');
+  doc.setFillColor(14, 165, 233);
+  doc.roundedRect(marginX, cursorY, contentWidth, 2.2, 1.5, 1.5, 'F');
+  drawRespiraPdfLogo(
+    doc,
+    marginX + 5.5,
+    cursorY + (headerHeight - logoSizeMm) / 2 + 0.6,
+    logoSizeMm
+  );
+
+  let hy = cursorY + 9.5;
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  for (const line of titleLines) {
+    doc.text(line, textStartX, hy);
+    hy += 5.8;
+  }
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(224, 242, 254);
+  for (const line of metaLines) {
+    doc.text(line, textStartX, hy);
+    hy += 4.6;
+  }
+  doc.setFontSize(8);
+  doc.setTextColor(153, 246, 228);
+  doc.text(`Emitido em: ${emittedAt}`, textStartX, hy + 0.8);
+  cursorY += headerHeight + 6;
+
+  // KPIs do escopo
+  const kpis = input.kpis.slice(0, 4);
+  if (kpis.length > 0) {
+    const kpiGap = 3.5;
+    const kpiWidth = (contentWidth - kpiGap * (kpis.length - 1)) / kpis.length;
+    const kpiHeight = 18;
+    kpis.forEach((kpi, idx) => {
+      const x = marginX + idx * (kpiWidth + kpiGap);
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(x, cursorY, kpiWidth, kpiHeight, 2, 2, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(kpi.value, x + kpiWidth / 2, cursorY + 8.4, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.3);
+      doc.setTextColor(71, 85, 105);
+      doc.text(kpi.label, x + kpiWidth / 2, cursorY + 14.2, { align: 'center' });
+    });
+    cursorY += kpiHeight + 6.5;
+  }
+
+  // Seções exclusivas do escopo (com quebra de linha e paginação automática)
+  const palette: Record<
+    NonNullable<ScopedReportSection['tone']>,
+    { fill: RgbColor; border: RgbColor; accent: RgbColor; title: RgbColor }
+  > = {
+    sky: {
+      fill: [240, 249, 255],
+      border: [125, 211, 252],
+      accent: [14, 165, 233],
+      title: [3, 105, 161],
+    },
+    emerald: {
+      fill: [236, 253, 245],
+      border: [110, 231, 183],
+      accent: [16, 185, 129],
+      title: [6, 95, 70],
+    },
+    indigo: {
+      fill: [238, 242, 255],
+      border: [165, 180, 252],
+      accent: [79, 70, 229],
+      title: [49, 46, 129],
+    },
+    amber: {
+      fill: [255, 251, 235],
+      border: [252, 211, 77],
+      accent: [245, 158, 11],
+      title: [146, 64, 14],
+    },
+    slate: {
+      fill: [248, 250, 252],
+      border: [203, 213, 225],
+      accent: [100, 116, 139],
+      title: [51, 65, 85],
+    },
+  };
+
+  for (const sec of input.sections) {
+    const colors = palette[sec.tone ?? 'sky'];
+    const padLeft = 7;
+    const padRight = 5.5;
+    const padTop = 5;
+    const padBottom = 5;
+    const innerWidth = contentWidth - padLeft - padRight;
+    const titleLineH = 4.7;
+    const bodyLineH = 4.6;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.8);
+    const bLines = splitText(sec.body, innerWidth);
+
+    let idx = 0;
+    let chunk = 0;
+    while (idx < bLines.length || chunk === 0) {
+      const chunkTitle = chunk === 0 ? sec.title : `${sec.title} (continuação)`;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      const ctLines = splitText(chunkTitle, innerWidth);
+      const overhead = padTop + ctLines.length * titleLineH + 2 + padBottom;
+      let avail = bottomLimitY - cursorY - overhead;
+      if (avail < bodyLineH * 2) {
+        doc.addPage();
+        cursorY = topMarginY;
+        avail = bottomLimitY - cursorY - overhead;
+      }
+      const maxLines = Math.max(1, Math.floor(avail / bodyLineH));
+      const slice = bLines.slice(idx, idx + maxLines);
+      idx += slice.length;
+      const boxH = padTop + ctLines.length * titleLineH + 2 + slice.length * bodyLineH + padBottom;
+
+      doc.setFillColor(...colors.fill);
+      doc.setDrawColor(...colors.border);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(marginX, cursorY, contentWidth, boxH, 2.2, 2.2, 'FD');
+      doc.setFillColor(...colors.accent);
+      doc.roundedRect(marginX, cursorY, 2.3, boxH, 1, 1, 'F');
+
+      let ty = cursorY + padTop + 3.1;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...colors.title);
+      for (const l of ctLines) {
+        doc.text(l, marginX + padLeft, ty);
+        ty += titleLineH;
+      }
+      ty += 1.4;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.8);
+      doc.setTextColor(30, 41, 59);
+      for (const l of slice) {
+        if (l) doc.text(l, marginX + padLeft, ty);
+        ty += bodyLineH;
+      }
+
+      cursorY += boxH + 5;
+      chunk += 1;
+      if (idx >= bLines.length) break;
+    }
+  }
+
+  // Rodapé numerado
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p += 1) {
+    doc.setPage(p);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.line(marginX, pageHeight - 13, pageWidth - marginX, pageHeight - 13);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Respira — ${scopeTitles[input.scope]} (${input.periodLabel})`.slice(0, 92),
+      marginX,
+      pageHeight - 8
+    );
+    doc.text(`Página ${p} de ${totalPages}`, pageWidth - marginX, pageHeight - 8, {
+      align: 'right',
+    });
+  }
+
+  const fileDate = generatedIso.slice(0, 10);
+  const fileName = `relatorio-respira-${input.scope}-${fileDate}.pdf`;
+  doc.save(fileName);
+  return fileName;
+}

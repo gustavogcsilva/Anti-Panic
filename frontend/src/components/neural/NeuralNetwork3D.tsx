@@ -39,7 +39,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useOptionalLocationCheckin } from '../../contexts/LocationCheckinContext';
 import { api } from '../../services/api';
-import { NeuralAmbientAudioEngine } from '../../services/neuralAmbientAudio';
+import {
+  AMBIENT_SOUND_PRESETS,
+  getSavedAmbientPreset,
+  NeuralAmbientAudioEngine,
+  saveAmbientPreset,
+  type AmbientSoundPreset,
+} from '../../services/neuralAmbientAudio';
 import type { VisionAnalysisPayload, VisionMode } from '../../types';
 import { MuscleBodyMap } from '../vision/MuscleBodyMap';
 import { PhotoAnalyzerModal } from '../vision/PhotoAnalyzerModal';
@@ -696,11 +702,16 @@ export function NeuralNetwork3D({
     locationName?: string;
   }>({ open: false, mode: 'workout' });
 
-  // Áudio ambiente suave (Web Audio API) ao entrar na Rede Neural 3D
+  // Áudio ambiente suave pré-definido ou Mudo (Web Audio API) salvo em localStorage
   const ambientAudioRef = useRef<NeuralAmbientAudioEngine | null>(null);
-  const [isAmbientMuted, setIsAmbientMuted] = useState<boolean>(false);
+  const [ambientPreset, setAmbientPreset] = useState<AmbientSoundPreset>(() =>
+    getSavedAmbientPreset()
+  );
+  const [isAmbientMuted, setIsAmbientMuted] = useState<boolean>(
+    () => getSavedAmbientPreset() === 'mute'
+  );
   const [isAmbientActive, setIsAmbientActive] = useState<boolean>(false);
-  const [ambientVolume, setAmbientVolume] = useState<number>(45);
+  const [ambientVolume, setAmbientVolume] = useState<number>(35);
 
   useEffect(() => {
     setLiveFocusNodeId(focusNodeId);
@@ -717,12 +728,14 @@ export function NeuralNetwork3D({
     engine.setVolume(ambientVolume / 100);
 
     let unlocked = false;
+    const initialPreset = getSavedAmbientPreset();
     const tryStartAmbient = async () => {
-      if (unlocked || isAmbientMuted) return;
-      const started = await engine.start();
+      if (unlocked || initialPreset === 'mute') return;
+      const started = await engine.setPreset(initialPreset);
       if (started) {
         unlocked = true;
         setIsAmbientActive(true);
+        setIsAmbientMuted(false);
       }
     };
 
@@ -746,27 +759,39 @@ export function NeuralNetwork3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleToggleAmbientAudio = useCallback(async () => {
-    const engine = ambientAudioRef.current;
-    if (!engine) {
-      setIsAmbientMuted((prev) => !prev);
-      setIsAmbientActive((prev) => !prev);
-      return;
-    }
+  const handleSelectAmbientPreset = useCallback(
+    async (nextPreset: AmbientSoundPreset) => {
+      setAmbientPreset(nextPreset);
+      saveAmbientPreset(nextPreset);
+      const engine = ambientAudioRef.current;
 
-    if (isAmbientActive && !isAmbientMuted) {
-      engine.setMuted(true);
-      engine.pause();
-      setIsAmbientMuted(true);
-      setIsAmbientActive(false);
-    } else {
-      engine.setMuted(false);
-      engine.setVolume(Math.max(0.15, ambientVolume / 100));
-      const started = await engine.start();
+      if (nextPreset === 'mute') {
+        engine?.setMuted(true);
+        engine?.pause();
+        setIsAmbientMuted(true);
+        setIsAmbientActive(false);
+        return;
+      }
+
       setIsAmbientMuted(false);
+      if (!engine) {
+        setIsAmbientActive(true);
+        return;
+      }
+      engine.setVolume(Math.max(0.15, ambientVolume / 100));
+      const started = await engine.setPreset(nextPreset);
       setIsAmbientActive(started || true);
+    },
+    [ambientVolume]
+  );
+
+  const handleToggleAmbientAudio = useCallback(async () => {
+    if (ambientPreset !== 'mute' && !isAmbientMuted) {
+      await handleSelectAmbientPreset('mute');
+    } else {
+      await handleSelectAmbientPreset('soft_pad');
     }
-  }, [isAmbientActive, isAmbientMuted, ambientVolume]);
+  }, [ambientPreset, isAmbientMuted, handleSelectAmbientPreset]);
 
   const handleAmbientVolumeChange = useCallback((nextPercent: number) => {
     const clamped = Math.max(0, Math.min(100, nextPercent));
@@ -1764,40 +1789,55 @@ export function NeuralNetwork3D({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Controle simples e respeitoso de Música Ambiente (Web Audio API) */}
+            {/* Seletor de Ambiente Sonoro Pré-Definido ou Mudo (Web Audio API, sem som de pássaros) */}
             <div
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#1E3A6E] bg-[#0B1936] px-2.5 py-1.5"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#1E3A6E] bg-[#0B1936] px-2.5 py-1.5"
               data-testid="neural-ambient-audio-control"
             >
               <button
                 type="button"
                 onClick={() => void handleToggleAmbientAudio()}
-                aria-pressed={isAmbientActive && !isAmbientMuted}
+                data-testid="ambient-mute-button"
+                aria-pressed={ambientPreset !== 'mute' && !isAmbientMuted}
                 aria-label={
-                  isAmbientActive && !isAmbientMuted
+                  ambientPreset !== 'mute' && !isAmbientMuted
                     ? 'Silenciar som ambiente da Rede Neural'
                     : 'Ativar som ambiente da Rede Neural'
                 }
-                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-cyan-200 transition hover:bg-[#132952]"
+                className="inline-flex min-h-[34px] touch-manipulation items-center justify-center rounded-lg p-1.5 text-cyan-200 transition hover:bg-[#132952]"
               >
-                {isAmbientActive && !isAmbientMuted ? (
+                {ambientPreset !== 'mute' && !isAmbientMuted && isAmbientActive ? (
                   <Volume2 className="h-4 w-4 text-emerald-400" />
                 ) : (
                   <VolumeX className="h-4 w-4 text-slate-400" />
                 )}
-                <span className="hidden sm:inline">
-                  {isAmbientActive && !isAmbientMuted ? 'Pássaros: Ligado' : 'Pássaros: Mudo'}
-                </span>
               </button>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={isAmbientMuted ? 0 : ambientVolume}
-                onChange={(e) => handleAmbientVolumeChange(Number(e.target.value))}
-                aria-label="Volume do som ambiente"
-                className="h-1.5 w-16 cursor-pointer accent-cyan-400"
-              />
+              <select
+                aria-label="Ambiente sonoro da Rede Neural"
+                data-testid="ambient-sound-selector"
+                value={ambientPreset}
+                onChange={(e) =>
+                  void handleSelectAmbientPreset(e.target.value as AmbientSoundPreset)
+                }
+                className="rounded-lg border border-[#1E3A6E] bg-[#071226] px-2 py-1 text-xs font-semibold text-cyan-100 focus:border-cyan-400 focus:outline-none"
+              >
+                {AMBIENT_SOUND_PRESETS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.shortLabel}
+                  </option>
+                ))}
+              </select>
+              {ambientPreset !== 'mute' && (
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={isAmbientMuted ? 0 : ambientVolume}
+                  onChange={(e) => handleAmbientVolumeChange(Number(e.target.value))}
+                  aria-label="Volume do som ambiente"
+                  className="h-1.5 w-14 cursor-pointer accent-cyan-400"
+                />
+              )}
             </div>
 
             <button
