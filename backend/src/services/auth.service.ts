@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import { PrismaClient, UserPreferences, UserProfile } from '@prisma/client';
+import { Prisma, PrismaClient, UserPreferences, UserProfile } from '@prisma/client';
+import { ensureDatabaseSchema } from '../config/ensureSchema';
 import { env } from '../config/env';
 import { AppError } from '../utils/appError';
 import { verifyCaptchaToken } from '../utils/captcha';
@@ -108,11 +109,53 @@ function serializeUser(user: {
   };
 }
 
+const AUTH_USER_WITH_RELATIONS_SELECT = {
+  id: true,
+  nome: true,
+  email: true,
+  senhaHash: true,
+  dataNascimento: true,
+  endereco: true,
+  fotoPerfil: true,
+  preferences: true,
+  profile: true,
+} satisfies Prisma.UserSelect;
+
 export class AuthService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly emailService = new EmailService()
   ) {}
+
+  /**
+   * Executa consultas de autenticação com autorrecuperação contra P2022 (coluna pendente pós-deploy)
+   * e mensagens claras caso o banco Neon esteja despertando (P1001/P1002).
+   */
+  private async withAuthDbGuard<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const msg = err instanceof Error ? err.message : String(err);
+
+      if (code === 'P2022' || /column .* does not exist/i.test(msg)) {
+        await ensureDatabaseSchema(this.prisma, { force: true });
+        return await operation();
+      }
+
+      if (code === 'P1001' || code === 'P1002' || /Can't reach database server/i.test(msg)) {
+        throw new AppError(
+          'O banco de dados está despertando no momento. Aguarde alguns segundos e tente novamente.',
+          503
+        );
+      }
+
+      throw err;
+    }
+  }
 
   public async register(input: RegisterInput): Promise<{ token: string; user: SerializedUser }> {
     if (!verifyCaptchaToken(input.captchaToken)) {
@@ -126,10 +169,12 @@ export class AuthService {
       throw new AppError('Data de nascimento inválida.', 400);
     }
 
-    const existingUser = await this.prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: { id: true },
-    });
+    const existingUser = await this.withAuthDbGuard(() =>
+      this.prisma.user.findUnique({
+        where: { email: normalizedEmail },
+        select: { id: true },
+      })
+    );
 
     if (existingUser) {
       throw new AppError('Já existe uma conta cadastrada com este e-mail.', 409);
@@ -137,15 +182,17 @@ export class AuthService {
 
     const senhaHash = await hashPassword(input.senha);
 
-    const createdUser = await this.prisma.user.create({
-      data: {
-        nome: input.nome.trim(),
-        email: normalizedEmail,
-        senhaHash,
-        dataNascimento: parsedBirthDate,
-      },
-      include: { preferences: true, profile: true },
-    });
+    const createdUser = await this.withAuthDbGuard(() =>
+      this.prisma.user.create({
+        data: {
+          nome: input.nome.trim(),
+          email: normalizedEmail,
+          senhaHash,
+          dataNascimento: parsedBirthDate,
+        },
+        select: AUTH_USER_WITH_RELATIONS_SELECT,
+      })
+    );
 
     const token = signAuthToken({
       sub: createdUser.id,
@@ -165,10 +212,12 @@ export class AuthService {
 
     const normalizedEmail = input.email.trim().toLowerCase();
 
-    const user = await this.prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      include: { preferences: true, profile: true },
-    });
+    const user = await this.withAuthDbGuard(() =>
+      this.prisma.user.findUnique({
+        where: { email: normalizedEmail },
+        select: AUTH_USER_WITH_RELATIONS_SELECT,
+      })
+    );
 
     if (!user) {
       throw new AppError('E-mail ou senha incorretos.', 401);
@@ -192,10 +241,12 @@ export class AuthService {
   }
 
   public async getAuthenticatedUser(userId: string): Promise<SerializedUser> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: { preferences: true, profile: true },
-    });
+    const user = await this.withAuthDbGuard(() =>
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: AUTH_USER_WITH_RELATIONS_SELECT,
+      })
+    );
 
     if (!user) {
       throw new AppError('Usuário não encontrado.', 404);

@@ -1,6 +1,15 @@
 import { app } from './app';
+import { ensureDatabaseSchema } from './config/ensureSchema';
 import { env } from './config/env';
 import { prisma } from './config/prisma';
+
+void ensureDatabaseSchema(prisma)
+  .then(() => {
+    console.log('✅ Schema PostgreSQL/Neon verificado e sincronizado com sucesso.');
+  })
+  .catch((err) => {
+    console.warn('⚠️ Aviso na verificação inicial de schema:', err);
+  });
 
 const server = app.listen(env.PORT, env.HOST, () => {
   console.log(

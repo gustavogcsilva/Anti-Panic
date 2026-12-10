@@ -4,6 +4,7 @@ import http from 'http';
 import path from 'path';
 import { app } from '../app';
 import { prisma } from '../config/prisma';
+import { ensureDatabaseSchema } from '../config/ensureSchema';
 import { stripRepetitiveClosingQuestion } from '../services/chat.service';
 import { createCaptchaChallenge } from '../utils/captcha';
 
@@ -635,6 +636,34 @@ async function runSuite() {
     assert.strictEqual(okEmailChange.status, 200);
     assert.strictEqual(okEmailChange.data.user.email, `novo.${userAEmail}`);
     testEmails.push(`novo.${userAEmail}`);
+
+    // 9. Valida sincronização de colunas no Neon + Login completo após verificação anti-robô (sem erro P2022)
+    await ensureDatabaseSchema(prisma, { force: true });
+    const cols = await prisma.$queryRawUnsafe<Array<{ table_name: string; column_name: string }>>(
+      `SELECT table_name::text AS table_name, column_name::text AS column_name FROM information_schema.columns WHERE table_schema = 'public' AND ((table_name = 'users' AND column_name IN ('endereco', 'foto_perfil')) OR (table_name = 'user_preferences' AND column_name = 'estilo_agente'));`
+    );
+    assert.strictEqual(
+      cols.length,
+      3,
+      'Colunas users.endereco, users.foto_perfil e user_preferences.estilo_agente devem existir no PostgreSQL/Neon'
+    );
+
+    const loginAfterCaptcha = await requestJson(baseUrl, '/auth/login', {
+      method: 'POST',
+      body: {
+        email: `novo.${userAEmail}`,
+        senha: 'NovaSenhaForte123!',
+        captchaToken: solveInternalCaptcha(),
+      },
+    });
+    assert.strictEqual(
+      loginAfterCaptcha.status,
+      200,
+      'Login após verificação anti-robô deve responder HTTP 200 sem erro P2022'
+    );
+    assert.ok(loginAfterCaptcha.data.token);
+    assert.strictEqual(loginAfterCaptcha.data.user.endereco, 'Rua da Calma, 100 - Recife');
+    console.log('  ✔ Colunas sincronizadas no Neon e login pós-captcha blindado contra P2022 validados.');
 
     // =========================================================================
     // 2. TESTES DE VULNERABILIDADE E SEGURANÇA

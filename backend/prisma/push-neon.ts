@@ -14,12 +14,20 @@ CREATE TABLE IF NOT EXISTS "users" (
     "email" VARCHAR(255) NOT NULL,
     "senha_hash" TEXT NOT NULL,
     "data_nascimento" DATE NOT NULL,
+    "endereco" VARCHAR(220),
+    "foto_perfil" TEXT,
     "reset_token" VARCHAR(128),
     "reset_token_expires" TIMESTAMP(3),
     "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "atualizado_em" TIMESTAMP(3) NOT NULL,
     CONSTRAINT "users_pkey" PRIMARY KEY ("id")
 );
+
+ALTER TABLE "users"
+    ADD COLUMN IF NOT EXISTS "endereco" VARCHAR(220);
+
+ALTER TABLE "users"
+    ADD COLUMN IF NOT EXISTS "foto_perfil" TEXT;
 
 CREATE TABLE IF NOT EXISTS "user_preferences" (
     "id" UUID NOT NULL,
@@ -37,6 +45,9 @@ CREATE TABLE IF NOT EXISTS "user_preferences" (
 
 ALTER TABLE "user_preferences"
     ADD COLUMN IF NOT EXISTS "nome_amigo" VARCHAR(60) NOT NULL DEFAULT 'Amigo';
+
+ALTER TABLE "user_preferences"
+    ADD COLUMN IF NOT EXISTS "estilo_agente" VARCHAR(32) NOT NULL DEFAULT 'acolhedor';
 
 ALTER TABLE "user_preferences"
     ADD COLUMN IF NOT EXISTS "tema_noturno" BOOLEAN NOT NULL DEFAULT false;
