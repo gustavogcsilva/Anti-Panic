@@ -1,7 +1,10 @@
 import {
   AlertTriangle,
+  BookOpen,
   Briefcase,
   CheckCircle2,
+  Clock,
+  Dumbbell,
   ExternalLink,
   Home,
   Info,
@@ -51,6 +54,8 @@ export function RoutineSummaryPanel({
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [replyFeedback, setReplyFeedback] = useState<string | null>(null);
   const [criticalAlert, setCriticalAlert] = useState<CriticalRiskAlert | null>(null);
+  const [togglingHabitId, setTogglingHabitId] = useState<string | null>(null);
+  const [habitToggleNotice, setHabitToggleNotice] = useState<string | null>(null);
 
   const loadSummary = useCallback(async (selectedDays: number) => {
     setIsLoading(true);
@@ -72,6 +77,51 @@ export function RoutineSummaryPanel({
       void loadSummary(days);
     }
   }, [initialSummary, days, loadSummary]);
+
+  const handleToggleHabitStatus = async (
+    habitId: string,
+    currentStatus: 'confirmed' | 'pending'
+  ) => {
+    const nextStatus: 'confirmed' | 'pending' =
+      currentStatus === 'confirmed' ? 'pending' : 'confirmed';
+    setTogglingHabitId(habitId);
+    setHabitToggleNotice(null);
+
+    try {
+      await api.updateNodeStatus(habitId, {
+        status: nextStatus,
+        confirmedBy: 'manual',
+      });
+
+      setSummary((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          highlights: {
+            ...prev.highlights,
+            habits: prev.highlights.habits.map((h) =>
+              h.id === habitId ? { ...h, status: nextStatus } : h
+            ),
+          },
+        };
+      });
+
+      setHabitToggleNotice(
+        nextStatus === 'confirmed'
+          ? 'Atividade confirmada e salva na Rede Neural!'
+          : 'Atividade marcada como pendente (ainda não feita).'
+      );
+
+      window.dispatchEvent(
+        new CustomEvent('respira:neural-updated', { detail: { focusNodeId: habitId } })
+      );
+      onGraphUpdated?.();
+    } catch {
+      setHabitToggleNotice('Não foi possível atualizar o status agora. Tente novamente.');
+    } finally {
+      setTogglingHabitId(null);
+    }
+  };
 
   const handleSendCheckinReply = async (e: FormEvent) => {
     e.preventDefault();
@@ -336,6 +386,107 @@ export function RoutineSummaryPanel({
         </div>
       </div>
 
+      {/* Minhas Atividades & Confirmação Direta (Já foi feito / Pendente) */}
+      <div className="rounded-2xl border border-[#1A3360] bg-[#09162E] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+              Confirmação de Atividades da Rotina
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Toque no botão de cada atividade para marcar se <strong>já foi feito</strong> ou{' '}
+              <strong>ainda não feito</strong>. O estado fica salvo no banco de dados.
+            </p>
+          </div>
+          {habitToggleNotice && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/35 bg-cyan-950/50 px-3 py-1 text-[11px] font-medium text-cyan-200">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              {toSafeDisplayText(habitToggleNotice)}
+            </span>
+          )}
+        </div>
+
+        {summary.highlights.habits.length === 0 ? (
+          <p className="mt-3 text-xs text-slate-400">
+            Nenhum hábito registrado neste período ainda. Cadastre atividades ou faça um check-in
+            abaixo.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {summary.highlights.habits.map((habit) => {
+              const status: 'confirmed' | 'pending' =
+                habit.status === 'pending' ? 'pending' : 'confirmed';
+              const isConfirmed = status === 'confirmed';
+              const isBusy = togglingHabitId === habit.id;
+
+              return (
+                <li
+                  key={habit.id}
+                  className="flex flex-col gap-2.5 rounded-xl border border-[#172C52] bg-[#0C1D3A] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-bold text-slate-100">
+                        {toSafeDisplayText(habit.label)}
+                      </p>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          isConfirmed
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-amber-500/20 text-amber-200'
+                        }`}
+                      >
+                        {isConfirmed ? (
+                          <>
+                            <CheckCircle2 className="h-3 w-3" />
+                            Confirmado
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="h-3 w-3" />
+                            Ainda não feito
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    {habit.locationName && (
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        Local vinculado: {toSafeDisplayText(habit.locationName)}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleToggleHabitStatus(habit.id, status)}
+                    aria-pressed={isConfirmed}
+                    className={`inline-flex min-h-[44px] shrink-0 touch-manipulation items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition disabled:opacity-60 ${
+                      isConfirmed
+                        ? 'border border-amber-400/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
+                        : 'bg-emerald-500 text-slate-950 shadow-sm shadow-emerald-500/25 hover:bg-emerald-400'
+                    }`}
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : isConfirmed ? (
+                      <Clock className="h-4 w-4" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    {isBusy
+                      ? 'Salvando...'
+                      : isConfirmed
+                        ? 'Marcar como não feito'
+                        : 'Marcar como feito'}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
       {/* Formulário rápido para responder o check-in pós-chegada (alimenta Rede Neural + Gemini) */}
       <form
         onSubmit={(e) => void handleSendCheckinReply(e)}
@@ -452,6 +603,63 @@ export function RoutineSummaryPanel({
             ))}
           </ul>
         </div>
+      </div>
+
+      {/* Guia Prático: Benefícios do Hábito da Leitura e Academia Periódica */}
+      <div
+        aria-label="Benefícios e dicas práticas de leitura e academia periódica"
+        className="grid grid-cols-1 gap-3 lg:grid-cols-2"
+      >
+        <article className="rounded-2xl border border-cyan-500/30 bg-gradient-to-br from-[#081730] to-[#0C2042] p-4">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
+            <BookOpen className="h-4 w-4 shrink-0" />
+            Em que o hábito da leitura ajuda
+          </div>
+          <ul className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-slate-200">
+            <li>
+              • <strong>Redução do estresse e da ruminação mental:</strong> ler direciona a atenção
+              para uma narrativa clara e interrompe ciclos repetitivos de preocupação.
+            </li>
+            <li>
+              • <strong>Desaceleração antes de dormir ou após momentos tensos:</strong> substitui o
+              excesso de telas por um ritmo calmo que sinaliza segurança ao cérebro.
+            </li>
+            <li>
+              • <strong>Foco e regulação emocional:</strong> treina a concentração sustentada e
+              ajuda a nomear sentimentos com mais clareza.
+            </li>
+          </ul>
+          <p className="mt-3 rounded-xl border border-cyan-400/20 bg-[#061124] px-3 py-2 text-[11px] text-cyan-100">
+            <strong>Dica prática:</strong> comece com 10 a 15 minutos por dia, de preferência em um
+            livro leve longe de notificações antes de dormir.
+          </p>
+        </article>
+
+        <article className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#081A2E] to-[#0A253A] p-4">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+            <Dumbbell className="h-4 w-4 shrink-0" />
+            Em que a academia periódica ajuda
+          </div>
+          <ul className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-slate-200">
+            <li>
+              • <strong>Liberação de endorfinas e bem-estar:</strong> estimula neurotransmissores
+              ligados ao equilíbrio do humor e à sensação de alívio.
+            </li>
+            <li>
+              • <strong>Alívio gradual da tensão física:</strong> descarrega a adrenalina acumulada
+              em ombros, peito e respiração curta.
+            </li>
+            <li>
+              • <strong>Sono mais profundo e resiliência:</strong> melhora a recuperação noturna e
+              diminui a probabilidade de picos de ansiedade ao longo da semana.
+            </li>
+          </ul>
+          <p className="mt-3 rounded-xl border border-emerald-400/20 bg-[#061422] px-3 py-2 text-[11px] text-emerald-100">
+            <strong>Dicas práticas:</strong> busque regularidade realista sem culpa (2 a 4x/semana
+            já faz diferença), faça aquecimento leve, mantenha boa hidratação e observe como corpo e
+            mente ficam logo após o treino.
+          </p>
+        </article>
       </div>
     </section>
   );

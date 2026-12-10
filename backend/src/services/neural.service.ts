@@ -185,7 +185,13 @@ export interface RoutineSummaryResult {
     whatsappCheckins: number;
   };
   highlights: {
-    habits: Array<{ id: string; label: string; intensity: number; locationName: string | null }>;
+    habits: Array<{
+      id: string;
+      label: string;
+      intensity: number;
+      locationName: string | null;
+      status: 'confirmed' | 'pending';
+    }>;
     triggers: Array<{ id: string; label: string; intensity: number }>;
     solutions: Array<{ id: string; label: string; intensity: number }>;
   };
@@ -2459,6 +2465,7 @@ export class NeuralService {
       status: 'confirmed' | 'pending';
       note?: string;
       confirmedAt?: string;
+      confirmedBy?: 'manual' | 'geofence' | 'retroactive_geofence';
     }
   ): Promise<NeuralNode> {
     const existing = await this.prisma.neuralNode.findFirst({
@@ -3110,6 +3117,7 @@ export class NeuralService {
           label: node.label,
           intensity: node.intensity,
           locationName: typeof loc?.name === 'string' ? loc.name : null,
+          status: meta.status === 'pending' ? 'pending' : 'confirmed',
         });
       } else if (node.type === 'TRIGGER') {
         triggers.push({ id: node.id, label: node.label, intensity: node.intensity });

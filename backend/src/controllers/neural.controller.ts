@@ -116,6 +116,7 @@ const updateNodeStatusSchema = z
     status: z.enum(['confirmed', 'pending']),
     note: z.string().trim().max(500).optional(),
     confirmedAt: z.string().datetime().optional(),
+    confirmedBy: z.enum(['manual', 'geofence', 'retroactive_geofence']).optional(),
   })
   .strict();
 

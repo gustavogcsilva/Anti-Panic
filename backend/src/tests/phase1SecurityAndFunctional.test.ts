@@ -199,6 +199,7 @@ function createInMemoryPrisma() {
       },
       findFirst: async ({ where, orderBy }: any) => {
         let filtered = nodes.filter((n) => {
+          if (where?.id && n.id !== where.id) return false;
           if (where?.userId && n.userId !== where.userId) return false;
           if (where?.type && n.type !== where.type) return false;
           return true;
@@ -1292,7 +1293,49 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Health checks 200 OK e rotas WhatsApp desativadas com segurança.');
 
-    console.log(`\n✅ TODOS OS ${passed}/20 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
+    console.log('▶ [FUNCIONAL 14/14] PATCH /api/neural/nodes/:nodeId/status alterna Já Foi Feito / Pendente com isolamento por userId...');
+    const graphForToggle = await requestJson(baseUrl, '/api/neural/graph', { token: tokenA });
+    const targetNodeId = graphForToggle.data.nodes[0].id as string;
+
+    const markPendingRes = await requestJson(
+      baseUrl,
+      `/api/neural/nodes/${encodeURIComponent(targetNodeId)}/status`,
+      {
+        method: 'PATCH',
+        token: tokenA,
+        body: { status: 'pending' },
+      }
+    );
+    assert.strictEqual(markPendingRes.status, 200);
+    assert.strictEqual(markPendingRes.data.node.metadata.status, 'pending');
+
+    const markConfirmedRes = await requestJson(
+      baseUrl,
+      `/api/neural/nodes/${encodeURIComponent(targetNodeId)}/status`,
+      {
+        method: 'PATCH',
+        token: tokenA,
+        body: { status: 'confirmed', confirmedBy: 'manual' },
+      }
+    );
+    assert.strictEqual(markConfirmedRes.status, 200);
+    assert.strictEqual(markConfirmedRes.data.node.metadata.status, 'confirmed');
+
+    // Multi-tenant: Usuário B não pode alterar status de nó do Usuário A
+    const crossTenantToggle = await requestJson(
+      baseUrl,
+      `/api/neural/nodes/${encodeURIComponent(targetNodeId)}/status`,
+      {
+        method: 'PATCH',
+        token: tokenB,
+        body: { status: 'pending' },
+      }
+    );
+    assert.strictEqual(crossTenantToggle.status, 404);
+    passed += 1;
+    console.log('  ✔ Alternância Confirmado/Pendente persistida e isolamento multi-tenant validados.');
+
+    console.log(`\n✅ TODOS OS ${passed}/21 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
   } finally {
     global.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

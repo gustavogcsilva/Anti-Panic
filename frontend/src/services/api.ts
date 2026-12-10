@@ -468,6 +468,23 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  updateNodeStatus: (
+    nodeId: string,
+    payload: {
+      status: 'confirmed' | 'pending';
+      note?: string;
+      confirmedAt?: string;
+      confirmedBy?: 'manual' | 'geofence' | 'retroactive_geofence';
+    }
+  ) =>
+    request<{
+      node: NeuralNode;
+      predictiveMetrics?: SyncProgressResponse['predictiveMetrics'];
+    }>(`/api/neural/nodes/${encodeURIComponent(nodeId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
   deleteTimelineNode: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/api/neural/nodes/${encodeURIComponent(id)}`, {
       method: 'DELETE',

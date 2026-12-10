@@ -410,7 +410,7 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     expect(locationBlocks[0]).toHaveTextContent('Confirmado via GPS');
   });
 
-  it('dispara sync-progress ao clicar em Sincronizar Rotina e exibe status IA/WhatsApp + nó pendente confirmável', async () => {
+  it('dispara sync-progress, alterna status Já Foi Feito/Pendente no mobile e controla áudio ambiente', async () => {
     const user = userEvent.setup();
     const graph = buildSampleGraph();
     graph.nodes[1] = {
@@ -420,25 +420,36 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
       metadata: { status: 'pending' },
     };
 
+    const predictiveMetrics = {
+      aiPredictiveStatus: 'ACTIVE' as const,
+      whatsappProactiveStatus: 'CONNECTED' as const,
+      topHabitLabel: 'Caminhada na academia',
+      crisisReductionPercent: 67,
+      headlineInsight:
+        'Nos dias em que você realiza Caminhada na academia, a probabilidade de picos de ansiedade à noite cai em 67%.',
+      confirmedCount: 4,
+      pendingCount: 1,
+      byNodeId: {},
+    };
+
     const syncSpy = vi.spyOn(api, 'syncNeuralProgress').mockResolvedValue({
       dateKey: '2026-12-08',
       activatedNodes: [],
       createdAlertNodes: [],
       upsertedEdges: [],
-      predictiveMetrics: {
-        aiPredictiveStatus: 'ACTIVE',
-        whatsappProactiveStatus: 'CONNECTED',
-        topHabitLabel: 'Caminhada na academia',
-        crisisReductionPercent: 67,
-        headlineInsight:
-          'Nos dias em que você realiza Caminhada na academia, a probabilidade de picos de ansiedade à noite cai em 67%.',
-        confirmedCount: 4,
-        pendingCount: 1,
-        byNodeId: {},
+      predictiveMetrics,
+    });
+    const statusSpy = vi.spyOn(api, 'updateNodeStatus').mockResolvedValue({
+      node: {
+        ...graph.nodes[1],
+        intensity: 8,
+        metadata: { status: 'confirmed', confirmedBy: 'manual' },
       },
+      predictiveMetrics,
     });
     vi.spyOn(api, 'getNeuralGraph').mockResolvedValue(graph);
 
+    setViewport(360, 800);
     render(
       <MemoryRouter>
         <NeuralNetwork3D initialData={graph} />
@@ -448,20 +459,31 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     expect(screen.getByText(/Análise Preditiva IA:/i)).toBeInTheDocument();
     expect(screen.getByText(/Check-in por Localização:/i)).toBeInTheDocument();
 
+    // Controle simples de Som Ambiente (Mute/Ligado + Volume)
+    const audioControl = screen.getByTestId('neural-ambient-audio-control');
+    expect(audioControl).toBeInTheDocument();
+    const audioToggleBtn = screen.getByRole('button', { name: /som ambiente da Rede Neural/i });
+    await user.click(audioToggleBtn);
+    const volumeSlider = screen.getByLabelText('Volume do som ambiente');
+    expect(volumeSlider).toBeInTheDocument();
+
     await user.click(screen.getByRole('button', { name: /Sincronizar Rotina/i }));
     await waitFor(() => {
       expect(syncSpy).toHaveBeenCalledTimes(1);
     });
 
-    // Seleciona o nó previsto e confirma/acende em tempo real
+    // Seleciona o nó previsto no mobile e confirma "Marcar como feito (Confirmar)"
     await user.click(screen.getByRole('button', { name: /Meditação 10 min/i }));
     const confirmButtons = screen.getAllByRole('button', {
-      name: /Confirmar e Acender Nó Agora/i,
+      name: /Marcar como feito \(Confirmar\)/i,
     });
     expect(confirmButtons.length).toBeGreaterThan(0);
     await user.click(confirmButtons[0]);
     await waitFor(() => {
-      expect(syncSpy).toHaveBeenCalledTimes(2);
+      expect(statusSpy).toHaveBeenCalledWith(graph.nodes[1].id, {
+        status: 'confirmed',
+        confirmedBy: 'manual',
+      });
     });
   });
 

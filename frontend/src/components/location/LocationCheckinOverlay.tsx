@@ -41,11 +41,17 @@ export function LocationCheckinOverlay() {
   const {
     bannerPrompt,
     modalPrompt,
+    retroactiveVisits,
     openModalForPrompt,
     dismissBanner,
     closeModal,
     clearPromptAfterSubmit,
+    confirmRetroactiveVisit,
+    dismissRetroactiveVisit,
   } = useLocationCheckin();
+
+  const [isConfirmingRetro, setIsConfirmingRetro] = useState(false);
+  const firstRetroVisit = retroactiveVisits[0] ?? null;
 
   const [text, setText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -110,9 +116,74 @@ export function LocationCheckinOverlay() {
   };
 
   const ModalIcon = modalPrompt ? getCategoryIcon(modalPrompt.locationCategory) : MapPin;
+  const RetroIcon = firstRetroVisit ? getCategoryIcon(firstRetroVisit.category) : MapPin;
 
   return (
     <>
+      {/* 0. Localizador Retroativo ao abrir o app (ex: passagem pela Academia na hospedagem gratuita) */}
+      {firstRetroVisit && !bannerPrompt && !modalPrompt && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="retroactive-visit-banner"
+          className="fixed bottom-4 left-3 right-3 z-50 mx-auto max-w-md rounded-2xl border border-emerald-400/45 bg-gradient-to-r from-[#07182B] via-[#0A223A] to-[#081A33] p-3.5 text-left shadow-2xl backdrop-blur-md sm:left-auto sm:right-5 sm:top-20 sm:bottom-auto"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/15 text-emerald-300">
+              <RetroIcon className="h-5 w-5" />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                Passagem detectada pelo localizador
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-100">
+                Identificamos sua passagem recente em{' '}
+                <strong>{toSafeDisplayText(firstRetroVisit.locationName)}</strong> (
+                {firstRetroVisit.distanceMeters}m do raio cadastrado). Essa atividade já foi feita?
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isConfirmingRetro}
+                  onClick={async () => {
+                    setIsConfirmingRetro(true);
+                    await confirmRetroactiveVisit(firstRetroVisit);
+                    setIsConfirmingRetro(false);
+                  }}
+                  className="inline-flex min-h-[44px] touch-manipulation items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+                >
+                  {isConfirmingRetro ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  Já foi feito — Confirmar
+                </button>
+                <button
+                  type="button"
+                  disabled={isConfirmingRetro}
+                  onClick={() => dismissRetroactiveVisit(firstRetroVisit)}
+                  className="inline-flex min-h-[44px] touch-manipulation items-center rounded-xl border border-[#1E3A6E] bg-[#0B1936] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:text-white"
+                >
+                  Ainda não feito
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => dismissRetroactiveVisit(firstRetroVisit)}
+              aria-label="Dispensar aviso de passagem recente"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-[#132952] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 1. Notificação In-App (Banner / Toast interativo quando o modal não está aberto) */}
       {bannerPrompt && !modalPrompt && (
         <div

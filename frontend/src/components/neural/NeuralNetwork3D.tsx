@@ -18,6 +18,8 @@ import {
   RotateCcw,
   RotateCw,
   Sparkles,
+  Volume2,
+  VolumeX,
   Wind,
   X,
   ZoomIn,
@@ -35,6 +37,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useOptionalLocationCheckin } from '../../contexts/LocationCheckinContext';
 import { api } from '../../services/api';
+import { NeuralAmbientAudioEngine } from '../../services/neuralAmbientAudio';
 import type {
   NeuralEdge,
   NeuralGraphResponse,
@@ -110,8 +113,9 @@ interface NodeDetailsContentProps {
   allEdges: NeuralEdge[];
   predictiveMetrics?: PredictiveMetricsSummary;
   onSelectRelated: (related: NeuralNode) => void;
-  onConfirmPendingNode?: (node: NeuralNode) => void;
+  onToggleNodeStatus?: (node: NeuralNode, nextStatus: 'confirmed' | 'pending') => void;
   isConfirmingNode?: boolean;
+  statusFeedback?: string | null;
   onClose: () => void;
 }
 
@@ -121,8 +125,9 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
   allEdges,
   predictiveMetrics,
   onSelectRelated,
-  onConfirmPendingNode,
+  onToggleNodeStatus,
   isConfirmingNode = false,
+  statusFeedback = null,
   onClose,
 }: NodeDetailsContentProps) {
   const theme = NODE_CATEGORY_THEMES[node.type] ?? NODE_CATEGORY_THEMES.MOOD_CHECK;
@@ -222,17 +227,45 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
         </div>
       </div>
 
-      {/* Botão para acender nó pendente em tempo real */}
-      {pending && onConfirmPendingNode && (
-        <button
-          type="button"
-          onClick={() => onConfirmPendingNode(node)}
-          disabled={isConfirmingNode}
-          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-md shadow-emerald-600/25 transition hover:bg-emerald-500 disabled:opacity-60"
-        >
-          <CheckCircle2 className="h-4 w-4" />
-          {isConfirmingNode ? 'Acendendo nó na rede...' : 'Confirmar e Acender Nó Agora'}
-        </button>
+      {/* Botão claro e direto (Mobile + Desktop) para alternar Já Foi Feito / Ainda Não Feito */}
+      {onToggleNodeStatus && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#1B3564] bg-[#071226] px-3 py-2 text-[11px]">
+            <span className="text-slate-400">Status da atividade:</span>
+            <span
+              className={`font-bold ${
+                pending ? 'text-amber-300' : 'text-emerald-400'
+              }`}
+            >
+              {pending ? 'Ainda não feito (Pendente)' : 'Confirmado (Já foi feito)'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onToggleNodeStatus(node, pending ? 'confirmed' : 'pending')}
+            disabled={isConfirmingNode}
+            aria-pressed={!pending}
+            className={`inline-flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold shadow-md transition disabled:opacity-60 ${
+              pending
+                ? 'bg-emerald-600 text-white shadow-emerald-600/25 hover:bg-emerald-500'
+                : 'border border-amber-400/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
+            }`}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            {isConfirmingNode
+              ? 'Salvando status...'
+              : pending
+                ? 'Marcar como feito (Confirmar)'
+                : 'Marcar como não feito (Pendente)'}
+          </button>
+
+          {statusFeedback && (
+            <p role="status" className="text-[11px] font-medium text-cyan-200">
+              {statusFeedback}
+            </p>
+          )}
+        </div>
       )}
 
       {/* Métricas estruturadas no padrão do card de referência */}
@@ -553,11 +586,95 @@ export function NeuralNetwork3D({
   const [isSyncingNow, setIsSyncingNow] = useState<boolean>(false);
   const [syncNowFeedback, setSyncNowFeedback] = useState<string | null>(null);
   const [isConfirmingNode, setIsConfirmingNode] = useState<boolean>(false);
+  const [nodeStatusFeedback, setNodeStatusFeedback] = useState<string | null>(null);
   const [liveFocusNodeId, setLiveFocusNodeId] = useState<string | undefined>(focusNodeId);
+
+  // Áudio ambiente suave (Web Audio API) ao entrar na Rede Neural 3D
+  const ambientAudioRef = useRef<NeuralAmbientAudioEngine | null>(null);
+  const [isAmbientMuted, setIsAmbientMuted] = useState<boolean>(false);
+  const [isAmbientActive, setIsAmbientActive] = useState<boolean>(false);
+  const [ambientVolume, setAmbientVolume] = useState<number>(45);
 
   useEffect(() => {
     setLiveFocusNodeId(focusNodeId);
   }, [focusNodeId]);
+
+  useEffect(() => {
+    setNodeStatusFeedback(null);
+  }, [selectedNodeId]);
+
+  useEffect(() => {
+    if (!NeuralAmbientAudioEngine.isSupported()) return;
+    const engine = new NeuralAmbientAudioEngine();
+    ambientAudioRef.current = engine;
+    engine.setVolume(ambientVolume / 100);
+
+    let unlocked = false;
+    const tryStartAmbient = async () => {
+      if (unlocked || isAmbientMuted) return;
+      const started = await engine.start();
+      if (started) {
+        unlocked = true;
+        setIsAmbientActive(true);
+      }
+    };
+
+    void tryStartAmbient();
+
+    const onFirstInteraction = () => {
+      if (!unlocked) {
+        void tryStartAmbient();
+      }
+    };
+    window.addEventListener('pointerdown', onFirstInteraction, { once: true });
+
+    return () => {
+      window.removeEventListener('pointerdown', onFirstInteraction);
+      engine.pause();
+      engine.dispose();
+      ambientAudioRef.current = null;
+      setIsAmbientActive(false);
+    };
+    // Inicializa apenas ao entrar na tela da Rede Neural 3D e encerra ao sair
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleToggleAmbientAudio = useCallback(async () => {
+    const engine = ambientAudioRef.current;
+    if (!engine) {
+      setIsAmbientMuted((prev) => !prev);
+      setIsAmbientActive((prev) => !prev);
+      return;
+    }
+
+    if (isAmbientActive && !isAmbientMuted) {
+      engine.setMuted(true);
+      engine.pause();
+      setIsAmbientMuted(true);
+      setIsAmbientActive(false);
+    } else {
+      engine.setMuted(false);
+      engine.setVolume(Math.max(0.15, ambientVolume / 100));
+      const started = await engine.start();
+      setIsAmbientMuted(false);
+      setIsAmbientActive(started || true);
+    }
+  }, [isAmbientActive, isAmbientMuted, ambientVolume]);
+
+  const handleAmbientVolumeChange = useCallback((nextPercent: number) => {
+    const clamped = Math.max(0, Math.min(100, nextPercent));
+    setAmbientVolume(clamped);
+    const engine = ambientAudioRef.current;
+    if (!engine) return;
+    if (clamped === 0) {
+      engine.setMuted(true);
+      setIsAmbientMuted(true);
+    } else {
+      engine.setMuted(false);
+      engine.setVolume(clamped / 100);
+      setIsAmbientMuted(false);
+    }
+  }, []);
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const nodeLabelElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -664,47 +781,45 @@ export function NeuralNetwork3D({
     }
   }, [isSyncingNow, locationCheckin, loadGraph]);
 
-  const handleConfirmPendingNode = useCallback(
-    async (node: NeuralNode) => {
+  const handleToggleNodeStatus = useCallback(
+    async (node: NeuralNode, nextStatus: 'confirmed' | 'pending') => {
       setIsConfirmingNode(true);
-      const nowIso = new Date().toISOString();
+      setNodeStatusFeedback(null);
       try {
-        await api.syncNeuralProgress({
-          referenceTime: nowIso,
-          completedActivity: {
-            nodeId: node.id,
-            activity: node.label,
-            confirmedBy: 'manual',
-          },
+        const res = await api.updateNodeStatus(node.id, {
+          status: nextStatus,
+          confirmedBy: 'manual',
         });
-        // Atualiza imediatamente apenas o nó específico em memória antes de recarregar do Neon
+
+        // Atualização imediata no estado local (funciona instantaneamente no celular e em testes)
         setGraphData((prev) => {
           if (!prev) return prev;
           return {
             ...prev,
-            nodes: prev.nodes.map((n) =>
-              n.id === node.id
-                ? {
-                    ...n,
-                    metadata: {
-                      ...((n.metadata ?? {}) as Record<string, unknown>),
-                      status: 'confirmed',
-                      confirmedAt: nowIso,
-                      confirmedBy: 'manual',
-                    },
-                  }
-                : n
-            ),
+            nodes: prev.nodes.map((item) => (item.id === node.id ? res.node : item)),
+            meta: {
+              ...prev.meta,
+              predictiveMetrics: res.predictiveMetrics ?? prev.meta.predictiveMetrics,
+            },
           };
         });
-        await loadGraph();
+
+        setNodeStatusFeedback(
+          nextStatus === 'confirmed'
+            ? 'Atividade confirmada e salva na Rede Neural!'
+            : 'Atividade marcada como ainda não feita (pendente).'
+        );
+
+        if (!initialData) {
+          void loadGraph();
+        }
       } catch {
-        // Ignora se offline
+        setNodeStatusFeedback('Não foi possível salvar agora. Verifique sua conexão e tente novamente.');
       } finally {
         setIsConfirmingNode(false);
       }
     },
-    [loadGraph]
+    [initialData, loadGraph]
   );
 
   const allNodes = graphData?.nodes ?? [];
@@ -1463,6 +1578,42 @@ export function NeuralNetwork3D({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* Controle simples e respeitoso de Música Ambiente (Web Audio API) */}
+            <div
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#1E3A6E] bg-[#0B1936] px-2.5 py-1.5"
+              data-testid="neural-ambient-audio-control"
+            >
+              <button
+                type="button"
+                onClick={() => void handleToggleAmbientAudio()}
+                aria-pressed={isAmbientActive && !isAmbientMuted}
+                aria-label={
+                  isAmbientActive && !isAmbientMuted
+                    ? 'Silenciar som ambiente da Rede Neural'
+                    : 'Ativar som ambiente da Rede Neural'
+                }
+                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-cyan-200 transition hover:bg-[#132952]"
+              >
+                {isAmbientActive && !isAmbientMuted ? (
+                  <Volume2 className="h-4 w-4 text-emerald-400" />
+                ) : (
+                  <VolumeX className="h-4 w-4 text-slate-400" />
+                )}
+                <span className="hidden sm:inline">
+                  {isAmbientActive && !isAmbientMuted ? 'Som: Ligado' : 'Som: Mudo'}
+                </span>
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={isAmbientMuted ? 0 : ambientVolume}
+                onChange={(e) => handleAmbientVolumeChange(Number(e.target.value))}
+                aria-label="Volume do som ambiente"
+                className="h-1.5 w-16 cursor-pointer accent-cyan-400"
+              />
+            </div>
+
             <button
               type="button"
               onClick={() => void handleManualSyncNow()}
@@ -1804,8 +1955,9 @@ export function NeuralNetwork3D({
                 allEdges={allEdges}
                 predictiveMetrics={predictiveMetrics}
                 onSelectRelated={handleSelectNode}
-                onConfirmPendingNode={(n) => void handleConfirmPendingNode(n)}
+                onToggleNodeStatus={(n, next) => void handleToggleNodeStatus(n, next)}
                 isConfirmingNode={isConfirmingNode}
+                statusFeedback={nodeStatusFeedback}
                 onClose={() => setSelectedNodeId(null)}
               />
             </aside>
@@ -1991,8 +2143,9 @@ export function NeuralNetwork3D({
               allEdges={allEdges}
               predictiveMetrics={predictiveMetrics}
               onSelectRelated={handleSelectNode}
-              onConfirmPendingNode={(n) => void handleConfirmPendingNode(n)}
+              onToggleNodeStatus={(n, next) => void handleToggleNodeStatus(n, next)}
               isConfirmingNode={isConfirmingNode}
+              statusFeedback={nodeStatusFeedback}
               onClose={() => setSelectedNodeId(null)}
             />
           </div>

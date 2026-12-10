@@ -17,6 +17,12 @@ import {
   watchDevicePosition,
   type DeviceCoordinates,
 } from '../services/geolocation';
+import {
+  evaluateRetroactiveVisits,
+  markRetroactiveVisitHandled,
+  saveGpsCheckpoint,
+  type RetroactiveLocationVisit,
+} from '../services/locationCheckpoints';
 import type { InAppLocationPrompt, SavedLocation } from '../types';
 import type { RouteWaypoint } from '../utils/nativeMaps';
 
@@ -31,11 +37,14 @@ interface LocationCheckinContextValue {
   modalPrompt: InAppLocationPrompt | null;
   isSyncingLocation: boolean;
   trailPoints: RouteWaypoint[];
+  retroactiveVisits: RetroactiveLocationVisit[];
   openModalForPrompt: (prompt?: InAppLocationPrompt | null) => void;
   dismissBanner: () => void;
   closeModal: () => void;
   clearPromptAfterSubmit: () => void;
   syncNow: () => Promise<LocationSyncResult>;
+  confirmRetroactiveVisit: (visit: RetroactiveLocationVisit) => Promise<void>;
+  dismissRetroactiveVisit: (visit: RetroactiveLocationVisit) => void;
   processCoordinates: (
     coords: DeviceCoordinates,
     options?: {
@@ -126,6 +135,7 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
   const [modalPrompt, setModalPrompt] = useState<InAppLocationPrompt | null>(null);
   const [isSyncingLocation, setIsSyncingLocation] = useState(false);
   const [trailPoints, setTrailPoints] = useState<RouteWaypoint[]>([]);
+  const [retroactiveVisits, setRetroactiveVisits] = useState<RetroactiveLocationVisit[]>([]);
 
   const lastPingCoordsRef = useRef<DeviceCoordinates | null>(null);
   const lastPingAtRef = useRef<number>(0);
@@ -159,6 +169,34 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
     },
     [user?.id]
   );
+
+  const confirmRetroactiveVisit = useCallback(async (visit: RetroactiveLocationVisit) => {
+    try {
+      const result = await api.syncNeuralProgress({
+        referenceTime: visit.detectedAt,
+        completedActivity: {
+          activity: visit.activityName,
+          locationId: visit.locationId,
+          confirmedBy: 'geofence',
+        },
+      });
+      markRetroactiveVisitHandled(visit.locationId, 'confirmed');
+      setRetroactiveVisits((prev) => prev.filter((item) => item.id !== visit.id));
+      const focusNodeId = result.activatedNodes[0]?.id;
+      window.dispatchEvent(
+        new CustomEvent('respira:neural-updated', {
+          detail: focusNodeId ? { focusNodeId } : {},
+        })
+      );
+    } catch {
+      // Mantém disponível para tentar novamente
+    }
+  }, []);
+
+  const dismissRetroactiveVisit = useCallback((visit: RetroactiveLocationVisit) => {
+    markRetroactiveVisitHandled(visit.locationId, 'dismissed');
+    setRetroactiveVisits((prev) => prev.filter((item) => item.id !== visit.id));
+  }, []);
 
   const openModalForPrompt = useCallback(
     (prompt?: InAppLocationPrompt | null) => {
@@ -221,6 +259,20 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
       isProcessingRef.current = true;
       lastPingCoordsRef.current = coords;
       lastPingAtRef.current = now;
+
+      // Salva checkpoint local de GPS para detecção retroativa ao reabrir o app na hospedagem gratuita
+      const checkpointTs = new Date(now).toISOString();
+      saveGpsCheckpoint({
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy: coords.accuracy,
+        timestamp: checkpointTs,
+      });
+
+      const savedLocationsForCheck = user.profile.savedLocations ?? [];
+      if (savedLocationsForCheck.length > 0) {
+        setRetroactiveVisits(evaluateRetroactiveVisits(savedLocationsForCheck));
+      }
 
       try {
         const savedLocations = user.profile.savedLocations ?? [];
@@ -421,6 +473,13 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
     void syncRoutineProgress();
 
     const locationEnabled = Boolean(user.profile.locationPermissionEnabled);
+    const savedLocations = user.profile.savedLocations ?? [];
+
+    // Ao abrir o app, avalia imediatamente checkpoints de GPS salvos contra locais cadastrados (ex: Academia)
+    if (savedLocations.length > 0) {
+      setRetroactiveVisits(evaluateRetroactiveVisits(savedLocations));
+    }
+
     if (!locationEnabled || !isGeolocationSupported()) {
       return;
     }
@@ -474,11 +533,14 @@ export function LocationCheckinProvider({ children }: { children: ReactNode }) {
         modalPrompt,
         isSyncingLocation,
         trailPoints,
+        retroactiveVisits,
         openModalForPrompt,
         dismissBanner,
         closeModal,
         clearPromptAfterSubmit,
         syncNow,
+        confirmRetroactiveVisit,
+        dismissRetroactiveVisit,
         processCoordinates,
       }}
     >

@@ -9,6 +9,10 @@ import { RoutineSummaryPanel } from '../components/routine/RoutineSummaryPanel';
 import { AuthProvider, useAuth } from '../contexts/AuthContext';
 import { LocationCheckinProvider } from '../contexts/LocationCheckinContext';
 import { AUTH_TOKEN_STORAGE_KEY, api } from '../services/api';
+import {
+  evaluateRetroactiveVisits,
+  saveGpsCheckpoint,
+} from '../services/locationCheckpoints';
 import type { RoutineSummaryResponse, SavedLocation } from '../types';
 
 afterEach(() => {
@@ -330,5 +334,81 @@ describe('SavedLocationsEditor & RoutineSummaryPanel', () => {
     );
 
     localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  });
+
+  it('exibe dicas práticas de leitura e academia periódica, alterna status de hábito e detecta passagem retroativa pela Academia ao abrir o app', async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+
+    const summary = buildSampleSummary();
+    summary.highlights.habits = [
+      {
+        id: 'habit-gym-1',
+        label: 'Academia',
+        intensity: 6,
+        locationName: 'Smart Fit Centro',
+        status: 'pending',
+      },
+    ];
+
+    const statusSpy = vi.spyOn(api, 'updateNodeStatus').mockResolvedValue({
+      node: {
+        id: 'habit-gym-1',
+        userId: 'u-1',
+        type: 'HABIT',
+        label: 'Academia',
+        description: null,
+        intensity: 8,
+        metadata: { status: 'confirmed' },
+        createdAt: new Date().toISOString(),
+      },
+      predictiveMetrics: summary.predictiveMetrics,
+    });
+
+    render(
+      <MemoryRouter>
+        <RoutineSummaryPanel initialSummary={summary} />
+      </MemoryRouter>
+    );
+
+    // Dicas práticas de Leitura e Academia Periódica visíveis
+    expect(screen.getByText(/Em que o hábito da leitura ajuda/i)).toBeInTheDocument();
+    expect(screen.getByText(/Em que a academia periódica ajuda/i)).toBeInTheDocument();
+    expect(screen.getByText(/Liberação de endorfinas/i)).toBeInTheDocument();
+    expect(screen.getByText(/ruminação mental/i)).toBeInTheDocument();
+
+    // Botão claro "Marcar como feito" -> alterna para "Marcar como não feito"
+    const toggleBtn = screen.getByRole('button', { name: /Marcar como feito/i });
+    await user.click(toggleBtn);
+    await waitFor(() => {
+      expect(statusSpy).toHaveBeenCalledWith('habit-gym-1', {
+        status: 'confirmed',
+        confirmedBy: 'manual',
+      });
+    });
+    expect(
+      await screen.findByRole('button', { name: /Marcar como não feito/i })
+    ).toBeInTheDocument();
+
+    // Detecção retroativa ao abrir o app (checkpoint salvo na Academia)
+    const gymLocation: SavedLocation = {
+      id: 'loc-gym',
+      category: 'ACADEMIA',
+      name: 'Academia Smart',
+      activity: 'Treino na Academia',
+      latitude: -23.5505,
+      longitude: -46.6333,
+      radiusMeters: 200,
+    };
+    saveGpsCheckpoint({
+      latitude: -23.5506,
+      longitude: -46.6334,
+      accuracy: 20,
+      timestamp: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
+    });
+    const detected = evaluateRetroactiveVisits([gymLocation]);
+    expect(detected.length).toBe(1);
+    expect(detected[0].locationName).toBe('Academia Smart');
+    expect(detected[0].distanceMeters).toBeLessThanOrEqual(200);
   });
 });

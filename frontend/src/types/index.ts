@@ -171,7 +171,13 @@ export interface RoutineSummaryResponse {
     whatsappCheckins: number;
   };
   highlights: {
-    habits: Array<{ id: string; label: string; intensity: number; locationName: string | null }>;
+    habits: Array<{
+      id: string;
+      label: string;
+      intensity: number;
+      locationName: string | null;
+      status?: 'confirmed' | 'pending';
+    }>;
     triggers: Array<{ id: string; label: string; intensity: number }>;
     solutions: Array<{ id: string; label: string; intensity: number }>;
   };
