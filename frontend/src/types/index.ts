@@ -426,6 +426,8 @@ export type RoutineCategory =
   | 'retorno'
   | 'outro';
 
+export type RoutineFrequency = 'daily' | 'weekly' | 'monthly';
+
 export type RoutineConfirmationStatus = 'CONFIRMED' | 'SNOOZED' | 'SKIPPED';
 
 export interface RoutineConfirmationItem {
@@ -440,12 +442,59 @@ export interface RoutineItem {
   id: string;
   titulo: string;
   categoria: RoutineCategory | string;
+  frequencia?: RoutineFrequency;
   horario: string; // "HH:mm"
   janelaMinutos: number;
   diasSemana: number[];
+  diasMes?: number[];
   ativa: boolean;
   lembrarAte: string | null;
   criadoEm: string;
   todayConfirmation: RoutineConfirmationItem | null;
   isDueNow: boolean;
+}
+
+export type VisionMode = 'workout' | 'book';
+
+export type MuscleGroupKey =
+  | 'chest'
+  | 'back'
+  | 'shoulders'
+  | 'biceps'
+  | 'triceps'
+  | 'core'
+  | 'quadriceps'
+  | 'hamstrings'
+  | 'glutes'
+  | 'calves'
+  | 'cardio';
+
+export interface WorkoutVisionAnalysis {
+  mode: 'workout';
+  title: string;
+  exercises: string[];
+  targetMuscles: MuscleGroupKey[];
+  primaryMuscles: MuscleGroupKey[];
+  secondaryMuscles: MuscleGroupKey[];
+  purpose: string;
+  anxietyBenefit: string;
+  estimatedCaloriesRange: string;
+  minimalistInsight: string;
+}
+
+export interface BookVisionAnalysis {
+  mode: 'book';
+  title: string;
+  basicSummary: string;
+  opinionsAndReflections: string;
+  minimalistInsight: string;
+}
+
+export type VisionAnalysisPayload = WorkoutVisionAnalysis | BookVisionAnalysis;
+
+export interface VisionAnalyzeResponse {
+  analysis: VisionAnalysisPayload;
+  usedFallback: boolean;
+  neuralNode: NeuralNode;
+  confirmedRoutine: { id: string; titulo: string } | null;
 }

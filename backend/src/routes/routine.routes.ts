@@ -41,6 +41,9 @@ export function createRoutineRouter(
   routineRouter.post('/items', replyLimiter, (req, res, next) =>
     routineItemController.create(req, res, next)
   );
+  routineRouter.patch('/items/:id', replyLimiter, (req, res, next) =>
+    routineItemController.update(req, res, next)
+  );
   routineRouter.patch('/items/:id/toggle', replyLimiter, (req, res, next) =>
     routineItemController.toggle(req, res, next)
   );

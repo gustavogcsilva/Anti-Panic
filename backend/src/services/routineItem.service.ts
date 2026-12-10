@@ -13,14 +13,30 @@ export type RoutineCategory =
   | 'retorno'
   | 'outro';
 
+export type RoutineFrequency = 'daily' | 'weekly' | 'monthly';
+
 export type RoutineConfirmationStatus = 'CONFIRMED' | 'SNOOZED' | 'SKIPPED';
 
 export interface CreateRoutineInput {
   titulo: string;
   categoria?: RoutineCategory;
+  frequencia?: RoutineFrequency;
   horario: string; // "HH:mm"
   janelaMinutos?: number;
   diasSemana?: number[]; // 0..6
+  diasMes?: number[]; // 1..31
+  ativa?: boolean;
+}
+
+export interface UpdateRoutineInput {
+  titulo?: string;
+  categoria?: RoutineCategory;
+  frequencia?: RoutineFrequency;
+  horario?: string;
+  janelaMinutos?: number;
+  diasSemana?: number[];
+  diasMes?: number[];
+  ativa?: boolean;
 }
 
 export interface ConfirmRoutineInput {
@@ -46,12 +62,19 @@ export class RoutineItemService {
 
   public async listRoutines(
     userId: string,
-    clientNow?: { dateKey?: string; dayOfWeek?: number; minutesOfDay?: number }
+    clientNow?: {
+      dateKey?: string;
+      dayOfWeek?: number;
+      dayOfMonth?: number;
+      minutesOfDay?: number;
+    }
   ) {
     const now = new Date();
     const todayKey = clientNow?.dateKey || getLocalDateKey(now);
     const todayWeekday =
       typeof clientNow?.dayOfWeek === 'number' ? clientNow.dayOfWeek : now.getDay();
+    const todayDayOfMonth =
+      typeof clientNow?.dayOfMonth === 'number' ? clientNow.dayOfMonth : now.getDate();
     const currentMinutes =
       typeof clientNow?.minutesOfDay === 'number'
         ? clientNow.minutesOfDay
@@ -71,8 +94,18 @@ export class RoutineItemService {
 
     const serialized = routines.map((routine) => {
       const todayConfirmation = routine.confirmations[0] ?? null;
+      const frequencia: RoutineFrequency =
+        routine.frequencia === 'weekly' || routine.frequencia === 'monthly'
+          ? routine.frequencia
+          : 'daily';
+      const diasMes = Array.isArray(routine.diasMes) ? routine.diasMes : [];
+
       const isScheduledToday =
-        routine.diasSemana.length === 0 || routine.diasSemana.includes(todayWeekday);
+        frequencia === 'daily'
+          ? true
+          : frequencia === 'monthly'
+            ? diasMes.length === 0 || diasMes.includes(todayDayOfMonth)
+            : routine.diasSemana.length === 0 || routine.diasSemana.includes(todayWeekday);
       const scheduledMinutes = parseMinutesOfDay(routine.horario);
       const diffMinutes = currentMinutes - scheduledMinutes;
       const windowMins = Math.max(5, Math.min(routine.janelaMinutos || 30, 180));
@@ -100,9 +133,11 @@ export class RoutineItemService {
         id: routine.id,
         titulo: routine.titulo,
         categoria: routine.categoria,
+        frequencia,
         horario: routine.horario,
         janelaMinutos: routine.janelaMinutos,
         diasSemana: routine.diasSemana,
+        diasMes,
         ativa: routine.ativa,
         lembrarAte: routine.lembrarAte ? routine.lembrarAte.toISOString() : null,
         criadoEm: routine.criadoEm.toISOString(),
@@ -135,10 +170,24 @@ export class RoutineItemService {
       throw new AppError('Horário inválido. Use o formato HH:mm (ex.: 08:30).', 400);
     }
 
+    const frequencia: RoutineFrequency =
+      input.frequencia === 'weekly' || input.frequencia === 'monthly'
+        ? input.frequencia
+        : 'daily';
+
     const diasSemana =
-      input.diasSemana && input.diasSemana.length > 0
-        ? Array.from(new Set(input.diasSemana.filter((d) => d >= 0 && d <= 6))).sort()
-        : [0, 1, 2, 3, 4, 5, 6];
+      frequencia === 'daily'
+        ? [0, 1, 2, 3, 4, 5, 6]
+        : input.diasSemana && input.diasSemana.length > 0
+          ? Array.from(new Set(input.diasSemana.filter((d) => d >= 0 && d <= 6))).sort((a, b) => a - b)
+          : [1, 3, 5];
+
+    const diasMes =
+      frequencia === 'monthly'
+        ? input.diasMes && input.diasMes.length > 0
+          ? Array.from(new Set(input.diasMes.filter((d) => d >= 1 && d <= 31))).sort((a, b) => a - b)
+          : [1]
+        : [];
 
     const janelaMinutos = Math.max(5, Math.min(input.janelaMinutos ?? 30, 180));
 
@@ -147,10 +196,79 @@ export class RoutineItemService {
         userId,
         titulo,
         categoria: input.categoria || 'outro',
+        frequencia,
         horario: input.horario,
         janelaMinutos,
         diasSemana,
-        ativa: true,
+        diasMes,
+        ativa: input.ativa ?? true,
+      },
+    });
+  }
+
+  public async updateRoutine(userId: string, routineId: string, input: UpdateRoutineInput) {
+    const existing = await this.prisma.routine.findFirst({
+      where: { id: routineId, userId },
+    });
+
+    if (!existing) {
+      throw new AppError('Rotina não encontrada.', 404);
+    }
+
+    const nextTitulo =
+      input.titulo !== undefined ? sanitizePlainText(input.titulo, 120) : existing.titulo;
+    if (nextTitulo.length < 2) {
+      throw new AppError('Informe um título com pelo menos 2 caracteres para a rotina.', 400);
+    }
+
+    const nextHorario = input.horario ?? existing.horario;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(nextHorario)) {
+      throw new AppError('Horário inválido. Use o formato HH:mm (ex.: 08:30).', 400);
+    }
+
+    const nextFrequencia: RoutineFrequency =
+      input.frequencia === 'daily' ||
+      input.frequencia === 'weekly' ||
+      input.frequencia === 'monthly'
+        ? input.frequencia
+        : existing.frequencia === 'weekly' || existing.frequencia === 'monthly'
+          ? existing.frequencia
+          : 'daily';
+
+    const nextDiasSemana =
+      nextFrequencia === 'daily'
+        ? [0, 1, 2, 3, 4, 5, 6]
+        : input.diasSemana !== undefined
+          ? Array.from(new Set(input.diasSemana.filter((d) => d >= 0 && d <= 6))).sort((a, b) => a - b)
+          : existing.diasSemana.length > 0
+            ? existing.diasSemana
+            : [1, 3, 5];
+
+    const nextDiasMes =
+      nextFrequencia === 'monthly'
+        ? input.diasMes !== undefined
+          ? Array.from(new Set(input.diasMes.filter((d) => d >= 1 && d <= 31))).sort((a, b) => a - b)
+          : existing.diasMes.length > 0
+            ? existing.diasMes
+            : [1]
+        : [];
+
+    const nextJanela =
+      input.janelaMinutos !== undefined
+        ? Math.max(5, Math.min(input.janelaMinutos, 180))
+        : existing.janelaMinutos;
+
+    return this.prisma.routine.update({
+      where: { id: existing.id },
+      data: {
+        titulo: nextTitulo,
+        categoria: input.categoria ?? existing.categoria,
+        frequencia: nextFrequencia,
+        horario: nextHorario,
+        janelaMinutos: nextJanela,
+        diasSemana: nextDiasSemana,
+        diasMes: nextDiasMes,
+        ativa: input.ativa ?? existing.ativa,
       },
     });
   }

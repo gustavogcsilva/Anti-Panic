@@ -1,7 +1,32 @@
 import { jsPDF } from 'jspdf';
-import type { ChatReportData } from '../types';
+import { MUSCLE_LABELS_PT } from '../components/vision/MuscleBodyMap';
+import type { ChatReportData, NeuralNode, VisionAnalysisPayload } from '../types';
 
 type RgbColor = [number, number, number];
+
+export interface PdfWorkoutPhotoRecord {
+  title: string;
+  muscles: string[];
+  purpose: string;
+  anxietyBenefit: string;
+  calories: string;
+  date?: string;
+}
+
+export interface PdfBookPhotoRecord {
+  title: string;
+  basicSummary: string;
+  opinionsAndReflections: string;
+  date?: string;
+}
+
+export interface PdfScheduledRoutineRecord {
+  titulo: string;
+  frequencia: string;
+  horario: string;
+  categoria: string;
+  ativa: boolean;
+}
 
 export interface PdfNeuralReportContext {
   totalNodes: number;
@@ -12,6 +37,47 @@ export interface PdfNeuralReportContext {
   anxietyScore?: number;
   anxietyLevel?: 'baixo' | 'moderado' | 'alto';
   preventiveInsight?: string;
+  workoutPhotoRecords?: PdfWorkoutPhotoRecord[];
+  bookPhotoRecords?: PdfBookPhotoRecord[];
+  scheduledRoutines?: PdfScheduledRoutineRecord[];
+}
+
+export function extractVisionPdfRecords(nodes: NeuralNode[]): {
+  workoutPhotoRecords: PdfWorkoutPhotoRecord[];
+  bookPhotoRecords: PdfBookPhotoRecord[];
+} {
+  const workoutPhotoRecords: PdfWorkoutPhotoRecord[] = [];
+  const bookPhotoRecords: PdfBookPhotoRecord[] = [];
+
+  for (const node of nodes) {
+    const meta = (node.metadata ?? {}) as Record<string, unknown>;
+    const vision = meta.visionAnalysis as VisionAnalysisPayload | undefined;
+    if (!vision || typeof vision !== 'object') continue;
+    const dateLabel = new Date(node.createdAt).toLocaleDateString('pt-BR');
+
+    if (vision.mode === 'workout') {
+      const muscles = (vision.targetMuscles ?? vision.primaryMuscles ?? []).map(
+        (m) => MUSCLE_LABELS_PT[m] ?? m
+      );
+      workoutPhotoRecords.push({
+        title: vision.title || node.label,
+        muscles,
+        purpose: vision.purpose,
+        anxietyBenefit: vision.anxietyBenefit,
+        calories: vision.estimatedCaloriesRange,
+        date: dateLabel,
+      });
+    } else if (vision.mode === 'book') {
+      bookPhotoRecords.push({
+        title: vision.title || node.label,
+        basicSummary: vision.basicSummary,
+        opinionsAndReflections: vision.opinionsAndReflections,
+        date: dateLabel,
+      });
+    }
+  }
+
+  return { workoutPhotoRecords, bookPhotoRecords };
 }
 
 /**
@@ -431,6 +497,75 @@ export function generateAndDownloadChatReportPdf(
       bodyFontStyle: 'normal',
       bodyFontSize: 8.8,
     });
+
+    // Rotinas Diárias, Semanais e Mensais cadastradas
+    if (neuralContext.scheduledRoutines && neuralContext.scheduledRoutines.length > 0) {
+      const routineLines = neuralContext.scheduledRoutines.slice(0, 12).map((r) => {
+        const freqPt =
+          r.frequencia === 'monthly'
+            ? 'Mensal'
+            : r.frequencia === 'weekly'
+              ? 'Semanal'
+              : 'Diária';
+        return `• ${r.titulo} [${freqPt} • ${r.horario} • ${r.categoria}]${
+          r.ativa ? '' : ' (Pausada)'
+        }`;
+      });
+      drawCardBox({
+        title: 'Rotinas Programadas (Diária, Semanal e Mensal)',
+        body: routineLines.join('\n'),
+        fillColor: [240, 253, 244],
+        borderColor: [134, 239, 172],
+        accentColor: [16, 185, 129],
+        titleColor: [6, 95, 70],
+        bodyColor: [15, 23, 42],
+        bodyFontSize: 8.6,
+      });
+    }
+
+    // Registros de Treino analisados por Foto (Músculos, Propósito, Calorias e Benefício na Ansiedade)
+    if (neuralContext.workoutPhotoRecords && neuralContext.workoutPhotoRecords.length > 0) {
+      const workoutLines = neuralContext.workoutPhotoRecords.slice(0, 6).map((w) =>
+        [
+          `• ${w.title}${w.date ? ` (${w.date})` : ''}`,
+          `  Músculos trabalhados: ${w.muscles.join(', ') || 'Corpo todo'}`,
+          `  Para que serve: ${w.purpose}`,
+          `  Calorias estimadas: ${w.calories}`,
+          `  Benefício na ansiedade: ${w.anxietyBenefit}`,
+        ].join('\n')
+      );
+      drawCardBox({
+        title: 'Treinos & Exercícios Analisados por Foto (Mapa Muscular)',
+        body: workoutLines.join('\n\n'),
+        fillColor: [236, 254, 255],
+        borderColor: [103, 232, 249],
+        accentColor: [6, 182, 212],
+        titleColor: [14, 116, 144],
+        bodyColor: [15, 23, 42],
+        bodyFontSize: 8.5,
+      });
+    }
+
+    // Registros de Leitura analisados por Foto
+    if (neuralContext.bookPhotoRecords && neuralContext.bookPhotoRecords.length > 0) {
+      const bookLines = neuralContext.bookPhotoRecords.slice(0, 6).map((b) =>
+        [
+          `• ${b.title}${b.date ? ` (${b.date})` : ''}`,
+          `  Resumo: ${b.basicSummary}`,
+          `  Reflexões & bem-estar: ${b.opinionsAndReflections}`,
+        ].join('\n')
+      );
+      drawCardBox({
+        title: 'Leituras & Livros Analisados por Foto',
+        body: bookLines.join('\n\n'),
+        fillColor: [245, 243, 255],
+        borderColor: [196, 181, 253],
+        accentColor: [139, 92, 246],
+        titleColor: [91, 33, 182],
+        bodyColor: [15, 23, 42],
+        bodyFontSize: 8.5,
+      });
+    }
   }
 
   // =========================================================================

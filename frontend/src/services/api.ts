@@ -19,6 +19,7 @@ import type {
   RoutineCategory,
   RoutineConfirmationItem,
   RoutineConfirmationStatus,
+  RoutineFrequency,
   RoutineItem,
   RoutineSummaryResponse,
   SavedLocation,
@@ -28,6 +29,8 @@ import type {
   TrustedContact,
   UserPreferences,
   UserProfile,
+  VisionAnalyzeResponse,
+  VisionMode,
 } from '../types';
 
 export const API_BASE_URL =
@@ -347,6 +350,7 @@ export const api = {
     const params = new URLSearchParams({
       dateKey,
       dayOfWeek: String(now.getDay()),
+      dayOfMonth: String(now.getDate()),
       minutesOfDay: String(minutesOfDay),
     });
     return request<{ routines: RoutineItem[]; dueRoutines: RoutineItem[] }>(
@@ -358,12 +362,33 @@ export const api = {
   createRoutineItem: (payload: {
     titulo: string;
     categoria: RoutineCategory;
+    frequencia?: RoutineFrequency;
     horario: string;
     janelaMinutos?: number;
     diasSemana?: number[];
+    diasMes?: number[];
+    ativa?: boolean;
   }) =>
     request<{ routine: RoutineItem }>('/api/routine/items', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateRoutineItem: (
+    id: string,
+    payload: {
+      titulo?: string;
+      categoria?: RoutineCategory;
+      frequencia?: RoutineFrequency;
+      horario?: string;
+      janelaMinutos?: number;
+      diasSemana?: number[];
+      diasMes?: number[];
+      ativa?: boolean;
+    }
+  ) =>
+    request<{ routine: RoutineItem }>(`/api/routine/items/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
@@ -563,6 +588,21 @@ export const api = {
   ): Promise<{ node: NeuralNode }> {
     return request(`/api/neural/nodes/${encodeURIComponent(nodeId)}/status`, {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  analyzeVisionPhoto(payload: {
+    mode: VisionMode;
+    imageBase64: string;
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+    userNote?: string;
+    nodeId?: string;
+    locationName?: string;
+    routineId?: string;
+  }): Promise<VisionAnalyzeResponse> {
+    return request<VisionAnalyzeResponse>('/api/vision/analyze', {
+      method: 'POST',
       body: JSON.stringify(payload),
     });
   },

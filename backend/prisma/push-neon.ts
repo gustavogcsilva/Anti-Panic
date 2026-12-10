@@ -317,15 +317,20 @@ CREATE TABLE IF NOT EXISTS "routines" (
     "user_id" UUID NOT NULL,
     "titulo" VARCHAR(120) NOT NULL,
     "categoria" VARCHAR(40) NOT NULL DEFAULT 'outro',
+    "frequencia" VARCHAR(20) NOT NULL DEFAULT 'daily',
     "horario" VARCHAR(5) NOT NULL,
     "janela_minutos" INTEGER NOT NULL DEFAULT 30,
     "dias_semana" INTEGER[] DEFAULT ARRAY[0,1,2,3,4,5,6]::INTEGER[],
+    "dias_mes" INTEGER[] DEFAULT ARRAY[]::INTEGER[],
     "ativa" BOOLEAN NOT NULL DEFAULT true,
     "lembrar_ate" TIMESTAMP(3),
     "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "atualizado_em" TIMESTAMP(3) NOT NULL,
     CONSTRAINT "routines_pkey" PRIMARY KEY ("id")
 );
+
+ALTER TABLE "routines" ADD COLUMN IF NOT EXISTS "frequencia" VARCHAR(20) NOT NULL DEFAULT 'daily';
+ALTER TABLE "routines" ADD COLUMN IF NOT EXISTS "dias_mes" INTEGER[] DEFAULT ARRAY[]::INTEGER[];
 
 CREATE TABLE IF NOT EXISTS "routine_confirmations" (
     "id" UUID NOT NULL,

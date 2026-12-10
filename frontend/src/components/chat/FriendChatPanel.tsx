@@ -54,6 +54,7 @@ import {
   saveCachedMessages,
 } from '../../services/chatOfflineStore';
 import {
+  extractVisionPdfRecords,
   generateAndDownloadChatReportPdf,
   type PdfNeuralReportContext,
 } from '../../services/pdfReportGenerator';
@@ -757,11 +758,20 @@ export function FriendChatPanel({
 
     try {
       if (navigator.onLine) {
-        const [{ report }, neuralGraph] = await Promise.all([
+        const [{ report }, neuralGraph, routinesData] = await Promise.all([
           api.getChatReportData(filter),
           api.getNeuralGraph({ limit: 100 }).catch(() => null),
+          api.getRoutineItems().catch(() => null),
         ]);
         const neuralNodes = neuralGraph?.nodes ?? [];
+        const visionRecords = extractVisionPdfRecords(neuralNodes);
+        const scheduledRoutines = (routinesData?.routines ?? []).map((r) => ({
+          titulo: r.titulo,
+          frequencia: r.frequencia ?? 'daily',
+          horario: r.horario,
+          categoria: String(r.categoria),
+          ativa: r.ativa,
+        }));
         const anxiety = computeAnxietyIndex({ nodes: neuralNodes, messages });
         const topLocations = Array.from(
           new Set(
@@ -787,6 +797,9 @@ export function FriendChatPanel({
               anxietyScore: anxiety.score,
               anxietyLevel: anxiety.level,
               preventiveInsight: anxiety.preventiveInsight,
+              workoutPhotoRecords: visionRecords.workoutPhotoRecords,
+              bookPhotoRecords: visionRecords.bookPhotoRecords,
+              scheduledRoutines,
             }
           : null;
         generateAndDownloadChatReportPdf(report, neuralContext);

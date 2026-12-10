@@ -221,9 +221,11 @@ model Routine {
   userId        String                @map("user_id") @db.Uuid
   titulo        String                @db.VarChar(120)
   categoria     String                @default("outro") @db.VarChar(40)
+  frequencia    String                @default("daily") @db.VarChar(20) // "daily" | "weekly" | "monthly"
   horario       String                @db.VarChar(5) // "HH:mm"
   janelaMinutos Int                   @default(30) @map("janela_minutos")
   diasSemana    Int[]                 @default([0, 1, 2, 3, 4, 5, 6]) @map("dias_semana")
+  diasMes       Int[]                 @default([]) @map("dias_mes")
   ativa         Boolean               @default(true)
   lembrarAte    DateTime?             @map("lembrar_ate")
   criadoEm      DateTime              @default(now()) @map("criado_em")

@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Brain,
   Calendar,
+  Camera,
   CheckCircle2,
   Compass,
   ExternalLink,
@@ -38,6 +39,9 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useOptionalLocationCheckin } from '../../contexts/LocationCheckinContext';
 import { api } from '../../services/api';
 import { NeuralAmbientAudioEngine } from '../../services/neuralAmbientAudio';
+import type { VisionAnalysisPayload, VisionMode } from '../../types';
+import { MuscleBodyMap } from '../vision/MuscleBodyMap';
+import { PhotoAnalyzerModal } from '../vision/PhotoAnalyzerModal';
 import type {
   NeuralEdge,
   NeuralGraphResponse,
@@ -114,6 +118,7 @@ interface NodeDetailsContentProps {
   predictiveMetrics?: PredictiveMetricsSummary;
   onSelectRelated: (related: NeuralNode) => void;
   onToggleNodeStatus?: (node: NeuralNode, nextStatus: 'confirmed' | 'pending') => void;
+  onAttachPhoto?: (node: NeuralNode, mode?: VisionMode) => void;
   isConfirmingNode?: boolean;
   statusFeedback?: string | null;
   onClose: () => void;
@@ -126,6 +131,7 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
   predictiveMetrics,
   onSelectRelated,
   onToggleNodeStatus,
+  onAttachPhoto,
   isConfirmingNode = false,
   statusFeedback = null,
   onClose,
@@ -267,6 +273,68 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
           )}
         </div>
       )}
+
+      {/* Ação direta para anexar foto do treino/exercícios ou livro neste nó (2D e 3D) */}
+      {onAttachPhoto && (
+        <button
+          type="button"
+          onClick={() =>
+            onAttachPhoto(
+              node,
+              /livr|leitur/i.test(node.label) ? 'book' : 'workout'
+            )
+          }
+          className="inline-flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-xl border border-cyan-400/45 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/25"
+        >
+          <Camera className="h-4 w-4" />
+          Anexar Foto do Treino / Leitura
+        </button>
+      )}
+
+      {/* Análise Visual por Foto: Mapa Muscular Pintado (Treino) ou Resumo (Livro) */}
+      {(() => {
+        const meta = (node.metadata ?? {}) as Record<string, unknown>;
+        const vision = meta.visionAnalysis as VisionAnalysisPayload | undefined;
+        if (!vision || typeof vision !== 'object') return null;
+        if (vision.mode === 'workout') {
+          return (
+            <div className="space-y-2.5">
+              <MuscleBodyMap
+                primaryMuscles={vision.primaryMuscles ?? vision.targetMuscles ?? []}
+                secondaryMuscles={vision.secondaryMuscles ?? []}
+                compact
+              />
+              {vision.purpose && (
+                <p className="rounded-xl border border-[#172C52] bg-[#071226] p-2.5 text-[11px] leading-relaxed text-slate-200">
+                  <strong className="text-cyan-300">Para que serve:</strong>{' '}
+                  {toSafeDisplayText(vision.purpose)}
+                </p>
+              )}
+              {vision.estimatedCaloriesRange && (
+                <p className="text-[11px] text-amber-200">
+                  <strong>Calorias estimadas:</strong>{' '}
+                  {toSafeDisplayText(vision.estimatedCaloriesRange)}
+                </p>
+              )}
+            </div>
+          );
+        }
+        if (vision.mode === 'book') {
+          return (
+            <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-950/25 p-3 text-[11px] leading-relaxed text-slate-200">
+              <p>
+                <strong className="text-cyan-300">Resumo do livro:</strong>{' '}
+                {toSafeDisplayText(vision.basicSummary)}
+              </p>
+              <p>
+                <strong className="text-emerald-300">Reflexões &amp; bem-estar:</strong>{' '}
+                {toSafeDisplayText(vision.opinionsAndReflections)}
+              </p>
+            </div>
+          );
+        }
+        return null;
+      })()}
 
       {/* Métricas estruturadas no padrão do card de referência */}
       <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-navy-600/80 bg-navy-950/70 p-3">
@@ -588,6 +656,12 @@ export function NeuralNetwork3D({
   const [isConfirmingNode, setIsConfirmingNode] = useState<boolean>(false);
   const [nodeStatusFeedback, setNodeStatusFeedback] = useState<string | null>(null);
   const [liveFocusNodeId, setLiveFocusNodeId] = useState<string | undefined>(focusNodeId);
+  const [photoModal, setPhotoModal] = useState<{
+    open: boolean;
+    mode: VisionMode;
+    nodeId?: string;
+    locationName?: string;
+  }>({ open: false, mode: 'workout' });
 
   // Áudio ambiente suave (Web Audio API) ao entrar na Rede Neural 3D
   const ambientAudioRef = useRef<NeuralAmbientAudioEngine | null>(null);
@@ -1634,6 +1708,18 @@ export function NeuralNetwork3D({
               </span>
             </button>
 
+            {/* Botão direto para Anexar Foto de Treino/Exercícios ou Livro (disponível em 2D e 3D) */}
+            <button
+              type="button"
+              onClick={() => setPhotoModal({ open: true, mode: 'workout' })}
+              data-testid="neural-attach-photo-btn"
+              className="inline-flex min-h-[44px] min-w-[44px] touch-manipulation items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+              title="Anexar foto do treino/exercícios ou livro para analisar e salvar na Rede Neural"
+            >
+              <Camera className="h-4 w-4" />
+              <span>Anexar Foto</span>
+            </button>
+
             <button
               type="button"
               onClick={() => void handleSyncRoutineNow()}
@@ -1956,6 +2042,14 @@ export function NeuralNetwork3D({
                 predictiveMetrics={predictiveMetrics}
                 onSelectRelated={handleSelectNode}
                 onToggleNodeStatus={(n, next) => void handleToggleNodeStatus(n, next)}
+                onAttachPhoto={(n, mode) =>
+                  setPhotoModal({
+                    open: true,
+                    mode: mode ?? 'workout',
+                    nodeId: n.id,
+                    locationName: extractNodeLocation(n)?.name,
+                  })
+                }
                 isConfirmingNode={isConfirmingNode}
                 statusFeedback={nodeStatusFeedback}
                 onClose={() => setSelectedNodeId(null)}
@@ -2144,6 +2238,14 @@ export function NeuralNetwork3D({
               predictiveMetrics={predictiveMetrics}
               onSelectRelated={handleSelectNode}
               onToggleNodeStatus={(n, next) => void handleToggleNodeStatus(n, next)}
+              onAttachPhoto={(n, mode) =>
+                setPhotoModal({
+                  open: true,
+                  mode: mode ?? 'workout',
+                  nodeId: n.id,
+                  locationName: extractNodeLocation(n)?.name,
+                })
+              }
               isConfirmingNode={isConfirmingNode}
               statusFeedback={nodeStatusFeedback}
               onClose={() => setSelectedNodeId(null)}
@@ -2151,6 +2253,30 @@ export function NeuralNetwork3D({
           </div>
         </div>
       )}
+
+      <PhotoAnalyzerModal
+        isOpen={photoModal.open}
+        initialMode={photoModal.mode}
+        targetNodeId={photoModal.nodeId}
+        targetLocationName={photoModal.locationName}
+        onClose={() => setPhotoModal((prev) => ({ ...prev, open: false }))}
+        onAnalyzed={(res) => {
+          setLiveFocusNodeId(res.neuralNode.id);
+          setSelectedNodeId(res.neuralNode.id);
+          if (!initialData) {
+            void loadGraph();
+          } else {
+            setGraphData((prev) => {
+              if (!prev) return prev;
+              const exists = prev.nodes.some((n) => n.id === res.neuralNode.id);
+              const nextNodes = exists
+                ? prev.nodes.map((n) => (n.id === res.neuralNode.id ? res.neuralNode : n))
+                : [...prev.nodes, res.neuralNode];
+              return { ...prev, nodes: nextNodes };
+            });
+          }
+        }}
+      />
     </section>
   );
 }

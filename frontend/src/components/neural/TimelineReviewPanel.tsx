@@ -18,7 +18,10 @@ import {
 import { memo, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useOptionalLocationCheckin } from '../../contexts/LocationCheckinContext';
 import { api } from '../../services/api';
-import { generateAndDownloadChatReportPdf } from '../../services/pdfReportGenerator';
+import {
+  extractVisionPdfRecords,
+  generateAndDownloadChatReportPdf,
+} from '../../services/pdfReportGenerator';
 import type { NeuralNode } from '../../types';
 import { computeAnxietyIndex } from '../../utils/anxietyIndex';
 import {
@@ -309,7 +312,18 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
         .slice(-3)
         .map((n) => n.label);
 
-      const { report } = await api.getChatReportData();
+      const [{ report }, routinesData] = await Promise.all([
+        api.getChatReportData(),
+        api.getRoutineItems().catch(() => null),
+      ]);
+      const visionRecords = extractVisionPdfRecords(chronologicalNodes);
+      const scheduledRoutines = (routinesData?.routines ?? []).map((r) => ({
+        titulo: r.titulo,
+        frequencia: r.frequencia ?? 'daily',
+        horario: r.horario,
+        categoria: String(r.categoria),
+        ativa: r.ativa,
+      }));
       generateAndDownloadChatReportPdf(report, {
         totalNodes: chronologicalNodes.length,
         totalEdges: Math.max(0, chronologicalNodes.length - 1),
@@ -319,6 +333,9 @@ export const TimelineReviewPanel = memo(function TimelineReviewPanel({
         anxietyScore: anxiety.score,
         anxietyLevel: anxiety.level,
         preventiveInsight: anxiety.preventiveInsight,
+        workoutPhotoRecords: visionRecords.workoutPhotoRecords,
+        bookPhotoRecords: visionRecords.bookPhotoRecords,
+        scheduledRoutines,
       });
       setFeedback('Relatório completo em PDF baixado com sucesso!');
     } catch (err) {

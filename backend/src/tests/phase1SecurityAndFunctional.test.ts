@@ -9,12 +9,15 @@ import path from 'path';
 import type { PrismaClient } from '@prisma/client';
 import { NeuralController } from '../controllers/neural.controller';
 import { OnboardingController } from '../controllers/onboarding.controller';
+import { VisionController } from '../controllers/vision.controller';
 import { errorMiddleware } from '../middlewares/error.middleware';
 import { createNeuralRouter } from '../routes/neural.routes';
 import { createOnboardingRouter } from '../routes/onboarding.routes';
 import { createRoutineRouter } from '../routes/routine.routes';
+import { createVisionRouter } from '../routes/vision.routes';
 import { NeuralService } from '../services/neural.service';
 import { OnboardingService } from '../services/onboarding.service';
+import { VisionService } from '../services/vision.service';
 import { createCaptchaChallenge, verifyCaptchaToken } from '../utils/captcha';
 import { calculateDistanceMeters } from '../utils/geofence';
 import { signAuthToken } from '../utils/jwt';
@@ -397,12 +400,14 @@ async function runPhase1Suite() {
   const onboardingController = new OnboardingController(new OnboardingService(mockPrisma));
   const neuralServiceInstance = new NeuralService(mockPrisma);
   const neuralController = new NeuralController(neuralServiceInstance);
+  const visionController = new VisionController(new VisionService(mockPrisma));
   testApp.get('/health', (_req, res) => res.status(200).json({ status: 'ok' }));
   testApp.get('/api/health', (_req, res) => res.status(200).json({ status: 'ok' }));
   testApp.use('/api/onboarding', createOnboardingRouter(onboardingController));
   testApp.use('/api/users/onboarding', createOnboardingRouter(onboardingController));
   testApp.use('/api/neural', createNeuralRouter(neuralController));
   testApp.use('/api/routine', createRoutineRouter(neuralController));
+  testApp.use('/api/vision', createVisionRouter(visionController));
   testApp.use(errorMiddleware);
 
   const server = http.createServer(testApp);
@@ -1335,7 +1340,66 @@ async function runPhase1Suite() {
     passed += 1;
     console.log('  ✔ Alternância Confirmado/Pendente persistida e isolamento multi-tenant validados.');
 
-    console.log(`\n✅ TODOS OS ${passed}/21 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
+    console.log('▶ [FUNCIONAL 15/15] POST /api/vision/analyze valida MIME/auth e retorna análise estruturada (workout + book)...');
+    // Sem auth -> 401
+    const unauthVision = await requestJson(baseUrl, '/api/vision/analyze', {
+      method: 'POST',
+      body: {
+        mode: 'workout',
+        imageBase64: Buffer.from('fake-jpeg-image-payload-1234567890123456').toString('base64'),
+        mimeType: 'image/jpeg',
+      },
+    });
+    assert.strictEqual(unauthVision.status, 401);
+
+    // MIME inválido -> 400
+    const badMimeVision = await requestJson(baseUrl, '/api/vision/analyze', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        mode: 'workout',
+        imageBase64: Buffer.from('fake-svg-payload-12345678901234567890').toString('base64'),
+        mimeType: 'image/svg+xml',
+      },
+    });
+    assert.strictEqual(badMimeVision.status, 400);
+
+    // Modo workout -> retorna targetMuscles/primaryMuscles/secondaryMuscles + persiste NeuralNode
+    const workoutVision = await requestJson(baseUrl, '/api/vision/analyze', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        mode: 'workout',
+        imageBase64: Buffer.from('fake-jpeg-workout-image-payload-1234567890123456').toString('base64'),
+        mimeType: 'image/jpeg',
+        userNote: 'Supino reto e tríceps corda',
+      },
+    });
+    assert.strictEqual(workoutVision.status, 200);
+    assert.strictEqual(workoutVision.data.analysis.mode, 'workout');
+    assert.ok(Array.isArray(workoutVision.data.analysis.targetMuscles) && workoutVision.data.analysis.targetMuscles.length > 0);
+    assert.ok(workoutVision.data.analysis.primaryMuscles.includes('chest'));
+    assert.ok(workoutVision.data.neuralNode?.id);
+
+    // Modo book -> retorna title, basicSummary, opinionsAndReflections
+    const bookVision = await requestJson(baseUrl, '/api/vision/analyze', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        mode: 'book',
+        imageBase64: Buffer.from('fake-jpeg-book-image-payload-1234567890123456').toString('base64'),
+        mimeType: 'image/jpeg',
+        userNote: 'Hábitos Atômicos',
+      },
+    });
+    assert.strictEqual(bookVision.status, 200);
+    assert.strictEqual(bookVision.data.analysis.mode, 'book');
+    assert.ok(typeof bookVision.data.analysis.basicSummary === 'string' && bookVision.data.analysis.basicSummary.length > 10);
+    assert.ok(typeof bookVision.data.analysis.opinionsAndReflections === 'string' && bookVision.data.analysis.opinionsAndReflections.length > 10);
+    passed += 1;
+    console.log('  ✔ Endpoint /api/vision/analyze (workout + book + segurança MIME/JWT) validado.');
+
+    console.log(`\n✅ TODOS OS ${passed}/22 TESTES FUNCIONAIS E DE SEGURANÇA PASSARAM COM SUCESSO!`);
   } finally {
     global.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));
