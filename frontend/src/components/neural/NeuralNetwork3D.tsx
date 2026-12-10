@@ -49,6 +49,7 @@ import type {
   PredictiveMetricsSummary,
 } from '../../types';
 import {
+  CONFIRMED_NODE_COLOR,
   NODE_CATEGORY_THEMES,
   NODE_PILL_STYLES,
   RELATION_COLORS,
@@ -62,6 +63,8 @@ import {
   getConnectedNodes,
   getEdgeRelationBadge,
   getLastSevenDayLabels,
+  getNodeConfirmedAt,
+  isNodeConfirmed,
   isNodePending,
   toMinimalDisplayDescription,
   toSafeDisplayText,
@@ -178,6 +181,9 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
     });
   }, [nodeLocation]);
   const pending = isNodePending(node);
+  const confirmed = isNodeConfirmed(node);
+  const confirmedAt = getNodeConfirmedAt(node);
+  const headerAccentColor = confirmed ? CONFIRMED_NODE_COLOR : theme.color;
 
   return (
     <div className="flex h-full flex-col gap-3.5 text-left">
@@ -195,17 +201,19 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
         </button>
       </div>
 
-      {/* Cabeçalho com ícone colorido */}
+      {/* Cabeçalho com ícone colorido (verde-esmeralda quando confirmado) */}
       <div className="flex items-start gap-3">
         <div
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
           style={{
-            borderColor: `${theme.color}70`,
-            backgroundColor: `${theme.color}20`,
-            color: theme.color,
+            borderColor: `${headerAccentColor}80`,
+            backgroundColor: `${headerAccentColor}24`,
+            color: headerAccentColor,
           }}
         >
-          {node.type === 'SOLUTION' ? (
+          {confirmed ? (
+            <CheckCircle2 className="h-5 w-5" />
+          ) : node.type === 'SOLUTION' ? (
             <Wind className="h-5 w-5" />
           ) : (
             <Sparkles className="h-5 w-5" />
@@ -220,10 +228,20 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
               <span className={`h-1.5 w-1.5 rounded-full ${theme.dotClass}`} />
               {theme.label}
             </span>
-            {pending && (
-              <span className="rounded-full border border-amber-400/50 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                Previsto / Aguardando
+            {confirmed ? (
+              <span
+                data-testid="node-confirmed-badge"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200"
+              >
+                <CheckCircle2 className="h-3 w-3 text-emerald-300" />
+                Confirmado{confirmedAt ? ` • ${formatNodeDateTime(confirmedAt)}` : ''}
               </span>
+            ) : (
+              pending && (
+                <span className="rounded-full border border-amber-400/50 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                  Previsto / Aguardando
+                </span>
+              )
             )}
           </div>
           <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
@@ -233,41 +251,47 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
         </div>
       </div>
 
-      {/* Botão claro e direto (Mobile + Desktop) para alternar Já Foi Feito / Ainda Não Feito */}
+      {/* Botão simples e direto em 1 toque/clique para confirmar atividade */}
       {onToggleNodeStatus && (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#1B3564] bg-[#071226] px-3 py-2 text-[11px]">
-            <span className="text-slate-400">Status da atividade:</span>
-            <span
-              className={`font-bold ${
-                pending ? 'text-amber-300' : 'text-emerald-400'
-              }`}
+        <div className="space-y-2">
+          {pending || !confirmed ? (
+            <button
+              type="button"
+              data-testid="node-confirm-button"
+              onClick={() => onToggleNodeStatus(node, 'confirmed')}
+              disabled={isConfirmingNode}
+              className="inline-flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 transition hover:bg-emerald-400 disabled:opacity-60"
             >
-              {pending ? 'Ainda não feito (Pendente)' : 'Confirmado (Já foi feito)'}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onToggleNodeStatus(node, pending ? 'confirmed' : 'pending')}
-            disabled={isConfirmingNode}
-            aria-pressed={!pending}
-            className={`inline-flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold shadow-md transition disabled:opacity-60 ${
-              pending
-                ? 'bg-emerald-600 text-white shadow-emerald-600/25 hover:bg-emerald-500'
-                : 'border border-amber-400/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
-            }`}
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            {isConfirmingNode
-              ? 'Salvando status...'
-              : pending
-                ? 'Marcar como feito (Confirmar)'
-                : 'Marcar como não feito (Pendente)'}
-          </button>
+              <CheckCircle2 className="h-5 w-5" />
+              {isConfirmingNode ? 'Confirmando...' : 'Confirmar atividade'}
+            </button>
+          ) : (
+            <div className="space-y-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Confirmado
+                </span>
+                {confirmedAt && (
+                  <span className="text-[11px] font-medium text-emerald-200/90">
+                    {formatNodeDateTime(confirmedAt)}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleNodeStatus(node, 'pending')}
+                disabled={isConfirmingNode}
+                aria-pressed={true}
+                className="inline-flex min-h-[40px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-950/30 px-3 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-900/45 disabled:opacity-60"
+              >
+                {isConfirmingNode ? 'Salvando...' : 'Marcar como não feito (Pendente)'}
+              </button>
+            </div>
+          )}
 
           {statusFeedback && (
-            <p role="status" className="text-[11px] font-medium text-cyan-200">
+            <p role="status" className="text-[11px] font-medium text-emerald-300">
               {statusFeedback}
             </p>
           )}
@@ -761,6 +785,7 @@ export function NeuralNetwork3D({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const positionedNodesRef = useRef<PositionedNeuralNode[]>([]);
   const autoRotateRef = useRef<boolean>(autoRotate);
+  const graphMutationVersionRef = useRef<number>(0);
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -779,22 +804,35 @@ export function NeuralNetwork3D({
     setSelectedType(initialFilterType);
   }, [initialFilterType]);
 
-  const loadGraph = useCallback(async () => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const data = await api.getNeuralGraph({ limit });
-      setGraphData(data);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível carregar sua rede neural agora.';
-      setErrorMessage(msg);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [limit]);
+  const loadGraph = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const requestVersion = graphMutationVersionRef.current;
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+      setErrorMessage(null);
+      try {
+        const data = await api.getNeuralGraph({ limit });
+        // Evita que um refetch antigo sobrescreva confirmações mais recentes feitas pelo usuário
+        if (graphMutationVersionRef.current === requestVersion) {
+          setGraphData(data);
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível carregar sua rede neural agora.';
+          setErrorMessage(msg);
+        }
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [limit]
+  );
 
   useEffect(() => {
     if (!initialData) {
@@ -810,7 +848,7 @@ export function NeuralNetwork3D({
       if (custom.detail?.focusNodeId) {
         setLiveFocusNodeId(custom.detail.focusNodeId);
       }
-      void loadGraph();
+      void loadGraph({ silent: true });
     };
     window.addEventListener('respira:neural-updated', handleNeuralUpdated);
     return () => window.removeEventListener('respira:neural-updated', handleNeuralUpdated);
@@ -823,7 +861,7 @@ export function NeuralNetwork3D({
         referenceTime: new Date().toISOString(),
         checkMissed: true,
       });
-      await loadGraph();
+      await loadGraph({ silent: true });
     } catch {
       // Mantém estado atual se offline
     } finally {
@@ -846,7 +884,7 @@ export function NeuralNetwork3D({
         });
         setSyncNowFeedback('Rede Neural 3D e linha do tempo sincronizadas!');
       }
-      await loadGraph();
+      await loadGraph({ silent: true });
       window.setTimeout(() => setSyncNowFeedback(null), 4500);
     } catch {
       setSyncNowFeedback('Não foi possível sincronizar agora. Tente novamente.');
@@ -859,33 +897,51 @@ export function NeuralNetwork3D({
     async (node: NeuralNode, nextStatus: 'confirmed' | 'pending') => {
       setIsConfirmingNode(true);
       setNodeStatusFeedback(null);
+      graphMutationVersionRef.current += 1;
+      const nowIso = new Date().toISOString();
+
       try {
         const res = await api.updateNodeStatus(node.id, {
           status: nextStatus,
+          confirmedAt: nextStatus === 'confirmed' ? nowIso : undefined,
           confirmedBy: 'manual',
         });
 
-        // Atualização imediata no estado local (funciona instantaneamente no celular e em testes)
+        const updatedNode: NeuralNode = res?.node ?? {
+          ...node,
+          intensity: nextStatus === 'confirmed' ? Math.max(node.intensity, 8) : Math.min(node.intensity, 6),
+          metadata: {
+            ...((node.metadata ?? {}) as Record<string, unknown>),
+            status: nextStatus,
+            ...(nextStatus === 'confirmed'
+              ? { confirmedAt: nowIso, confirmedBy: 'manual' }
+              : { confirmedAt: undefined }),
+          },
+        };
+
+        // Atualização imediata no estado local sem desmontar o canvas 3D ou o drawer
         setGraphData((prev) => {
           if (!prev) return prev;
           return {
             ...prev,
-            nodes: prev.nodes.map((item) => (item.id === node.id ? res.node : item)),
+            nodes: prev.nodes.map((item) => (item.id === node.id ? updatedNode : item)),
             meta: {
               ...prev.meta,
-              predictiveMetrics: res.predictiveMetrics ?? prev.meta.predictiveMetrics,
+              predictiveMetrics: res?.predictiveMetrics ?? prev.meta.predictiveMetrics,
             },
           };
         });
 
         setNodeStatusFeedback(
           nextStatus === 'confirmed'
-            ? 'Atividade confirmada e salva na Rede Neural!'
-            : 'Atividade marcada como ainda não feita (pendente).'
+            ? 'Atividade confirmada e salva no banco!'
+            : 'Atividade marcada como pendente.'
         );
 
+        window.dispatchEvent(new Event('respira:routines-updated'));
+
         if (!initialData) {
-          void loadGraph();
+          void loadGraph({ silent: true });
         }
       } catch {
         setNodeStatusFeedback('Não foi possível salvar agora. Verifique sua conexão e tente novamente.');
@@ -1674,7 +1730,7 @@ export function NeuralNetwork3D({
                   <VolumeX className="h-4 w-4 text-slate-400" />
                 )}
                 <span className="hidden sm:inline">
-                  {isAmbientActive && !isAmbientMuted ? 'Som: Ligado' : 'Som: Mudo'}
+                  {isAmbientActive && !isAmbientMuted ? 'Pássaros: Ligado' : 'Pássaros: Mudo'}
                 </span>
               </button>
               <input
@@ -1817,12 +1873,14 @@ export function NeuralNetwork3D({
                   {positionedNodes.slice(0, 18).map(({ node }) => {
                     const pill = NODE_PILL_STYLES[node.type] ?? NODE_PILL_STYLES.MOOD_CHECK;
                     const pending = isNodePending(node);
+                    const confirmed = isNodeConfirmed(node);
                     const isSelected = node.id === selectedNodeId;
                     const loc = extractNodeLocation(node);
                     return (
                       <button
                         key={node.id}
                         type="button"
+                        data-node-status={confirmed ? 'confirmed' : pending ? 'pending' : 'default'}
                         ref={(el) => {
                           if (el) nodeLabelElsRef.current.set(node.id, el);
                           else nodeLabelElsRef.current.delete(node.id);
@@ -1830,16 +1888,31 @@ export function NeuralNetwork3D({
                         onClick={() => handleSelectNode(node)}
                         style={{ opacity: 0, position: 'absolute', left: 0, top: 0 }}
                         className={`rounded-lg border px-2.5 py-1 text-left shadow-lg backdrop-blur-md transition-shadow ${
-                          pill.border
-                        } ${pill.bg} ${
+                          confirmed
+                            ? 'border-emerald-400/85 bg-[#062820]/95'
+                            : `${pill.border} ${pill.bg}`
+                        } ${
                           isSelected ? 'ring-2 ring-cyan-300/80' : 'hover:ring-1 hover:ring-white/40'
                         }`}
                       >
-                        <div className={`max-w-[160px] truncate text-[11px] font-bold leading-tight ${pill.title}`}>
-                          {toSafeDisplayText(node.label)}
+                        <div
+                          className={`flex max-w-[165px] items-center gap-1 truncate text-[11px] font-bold leading-tight ${
+                            confirmed ? 'text-emerald-200' : pill.title
+                          }`}
+                        >
+                          {confirmed && (
+                            <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+                          )}
+                          <span className="truncate">{toSafeDisplayText(node.label)}</span>
                         </div>
-                        <div className={`flex items-center gap-1 text-[9px] font-medium ${pill.subtitle}`}>
-                          <span>({pending ? `${pill.subLabel} • Previsto` : pill.subLabel})</span>
+                        <div
+                          className={`flex items-center gap-1 text-[9px] font-medium ${
+                            confirmed ? 'text-emerald-300/95' : pill.subtitle
+                          }`}
+                        >
+                          <span>
+                            ({confirmed ? 'Confirmado' : pending ? `${pill.subLabel} • Previsto` : pill.subLabel})
+                          </span>
                           {loc && <MapPin className="h-2.5 w-2.5 text-emerald-300" />}
                         </div>
                         <div className="mt-0.5 text-[9px] font-semibold text-slate-300/90">
@@ -1966,60 +2039,91 @@ export function NeuralNetwork3D({
                     const isSelected = node.id === selectedNodeId;
                     const isScrubActive = activeScrubNode?.id === node.id;
                     const pending = isNodePending(node);
+                    const confirmed = isNodeConfirmed(node);
+                    const confirmedAt = getNodeConfirmedAt(node);
 
                     return (
                       <li key={node.id} className="relative">
                         <span
-                          className={`absolute -left-[27px] top-4 h-3.5 w-3.5 rounded-full border-2 border-[#071124] ${theme.dotClass} ${
-                            pending ? 'opacity-50' : ''
+                          data-testid={`timeline-dot-${node.id}`}
+                          className={`absolute -left-[27px] top-4 h-3.5 w-3.5 rounded-full border-2 border-[#071124] ${
+                            confirmed
+                              ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                              : `${theme.dotClass} ${pending ? 'opacity-50' : ''}`
                           }`}
                         />
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNode(node)}
-                          className={`flex min-h-[44px] w-full flex-col gap-1 rounded-2xl border p-3.5 text-left transition ${
-                            isSelected || isScrubActive
-                              ? 'border-cyan-400/80 bg-[#0D2142] shadow-md'
-                              : 'border-[#1A315A] bg-[#09162E]/85 hover:border-cyan-500/50 hover:bg-[#0D1E3D]'
+                        <div
+                          data-node-status={confirmed ? 'confirmed' : pending ? 'pending' : 'default'}
+                          className={`flex w-full flex-col gap-2 rounded-2xl border p-3.5 text-left transition ${
+                            confirmed
+                              ? 'border-emerald-500/60 bg-emerald-950/20'
+                              : isSelected || isScrubActive
+                                ? 'border-cyan-400/80 bg-[#0D2142] shadow-md'
+                                : 'border-[#1A315A] bg-[#09162E]/85 hover:border-cyan-500/50 hover:bg-[#0D1E3D]'
                           }`}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${theme.badgeClass}`}
-                              >
-                                {theme.label}
-                              </span>
-                              {pending && (
-                                <span className="rounded-full bg-amber-950/70 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                                  Previsto
+                          <button
+                            type="button"
+                            onClick={() => handleSelectNode(node)}
+                            className="flex min-h-[44px] w-full flex-col gap-1 text-left"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${theme.badgeClass}`}
+                                >
+                                  {theme.label}
                                 </span>
-                              )}
-                            </div>
-                            <span className="text-[11px] font-medium text-slate-400">
-                              {formatNodeDateTime(node.createdAt)}
-                            </span>
-                          </div>
-                          <p className="break-words text-sm font-bold text-slate-100">
-                            {toSafeDisplayText(node.label)}
-                          </p>
-                          {extractNodeLocation(node) && (
-                            <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
-                              <MapPin className="h-3 w-3 shrink-0" />
-                              <span>
-                                {extractNodeLocation(node)?.name}
-                                {extractNodeLocation(node)?.approxCoords
-                                  ? ` (${extractNodeLocation(node)?.approxCoords})`
-                                  : ''}
+                                {confirmed ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                                    <CheckCircle2 className="h-3 w-3 text-emerald-300" />
+                                    Confirmado{confirmedAt ? ` • ${formatNodeDateTime(confirmedAt)}` : ''}
+                                  </span>
+                                ) : (
+                                  pending && (
+                                    <span className="rounded-full bg-amber-950/70 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                                      Previsto
+                                    </span>
+                                  )
+                                )}
+                              </div>
+                              <span className="text-[11px] font-medium text-slate-400">
+                                {formatNodeDateTime(node.createdAt)}
                               </span>
+                            </div>
+                            <p className="break-words text-sm font-bold text-slate-100">
+                              {toSafeDisplayText(node.label)}
                             </p>
+                            {extractNodeLocation(node) && (
+                              <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
+                                <MapPin className="h-3 w-3 shrink-0" />
+                                <span>
+                                  {extractNodeLocation(node)?.name}
+                                  {extractNodeLocation(node)?.approxCoords
+                                    ? ` (${extractNodeLocation(node)?.approxCoords})`
+                                    : ''}
+                                </span>
+                              </p>
+                            )}
+                            {node.description && (
+                              <p className="line-clamp-2 break-words text-xs text-slate-300">
+                                {toSafeDisplayText(node.description)}
+                              </p>
+                            )}
+                          </button>
+
+                          {pending && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleNodeStatus(node, 'confirmed')}
+                              disabled={isConfirmingNode}
+                              className="inline-flex min-h-[40px] w-fit touch-manipulation items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Confirmar atividade
+                            </button>
                           )}
-                          {node.description && (
-                            <p className="line-clamp-2 break-words text-xs text-slate-300">
-                              {toSafeDisplayText(node.description)}
-                            </p>
-                          )}
-                        </button>
+                        </div>
                       </li>
                     );
                   })}
@@ -2140,6 +2244,15 @@ export function NeuralNetwork3D({
                   </button>
                 );
               })}
+
+              {/* Legenda discreta para nós confirmados */}
+              <span
+                data-testid="neural-confirmed-legend"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-1 text-[11px] font-semibold text-emerald-200"
+              >
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                Confirmado
+              </span>
             </div>
 
             {/* Ações rápidas 3D + Período */}

@@ -133,10 +133,38 @@ export const NODE_PILL_STYLES: Record<
   },
 };
 
+export const CONFIRMED_NODE_COLOR = '#34D399'; // Verde-esmeralda / turquesa luminoso
+
 export function isNodePending(node: NeuralNode): boolean {
   const meta = node.metadata;
   if (!meta || typeof meta !== 'object') return false;
   return (meta as Record<string, unknown>).status === 'pending';
+}
+
+export function isNodeConfirmed(node: NeuralNode): boolean {
+  const meta = node.metadata;
+  if (!meta || typeof meta !== 'object') return false;
+  const record = meta as Record<string, unknown>;
+  if (record.status === 'pending') return false;
+  return (
+    record.status === 'confirmed' ||
+    Boolean(record.confirmedAt) ||
+    Boolean(record.timelineConfirmedAt)
+  );
+}
+
+export function getNodeConfirmedAt(node: NeuralNode): string | null {
+  const meta = node.metadata;
+  if (!meta || typeof meta !== 'object') return null;
+  const record = meta as Record<string, unknown>;
+  const raw =
+    typeof record.confirmedAt === 'string'
+      ? record.confirmedAt
+      : typeof record.timelineConfirmedAt === 'string'
+        ? record.timelineConfirmedAt
+        : null;
+  if (!raw || Number.isNaN(new Date(raw).getTime())) return null;
+  return raw;
 }
 
 export function getEdgeRelationBadge(edge: NeuralEdge): string {
@@ -318,6 +346,7 @@ export function computeNeural3DLayout(nodes: NeuralNode[]): PositionedNeuralNode
     const z = Math.cos(goldenAngle) * 19 + ((index % 3) - 1) * 4;
     const clampedIntensity = Math.max(1, Math.min(10, Number(node.intensity) || 5));
     const pending = isNodePending(node);
+    const confirmed = isNodeConfirmed(node);
     const radius = (pending ? 1.25 : 1.55) + (clampedIntensity / 10) * 1.45;
 
     return {
@@ -326,7 +355,7 @@ export function computeNeural3DLayout(nodes: NeuralNode[]): PositionedNeuralNode
       y: theme.laneY + jitterY,
       z,
       radius,
-      color: theme.color,
+      color: confirmed ? CONFIRMED_NODE_COLOR : theme.color,
     };
   });
 }

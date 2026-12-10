@@ -2492,7 +2492,7 @@ export class NeuralService {
     if (input.status === 'confirmed') {
       meta.status = 'confirmed';
       meta.confirmedAt = confirmedIso;
-      meta.confirmedBy = 'manual';
+      meta.confirmedBy = input.confirmedBy ?? 'manual';
       meta.anxietyPreventionImpact =
         'Atividade concluída e confirmada individualmente, fortalecendo sua proteção contra picos de ansiedade.';
       if (cleanNote) {
@@ -2513,10 +2513,45 @@ export class NeuralService {
     const updated = await this.prisma.neuralNode.update({
       where: { id: existing.id },
       data: {
+        intensity:
+          input.status === 'confirmed'
+            ? Math.max(existing.intensity, 8)
+            : Math.min(existing.intensity, 6),
         description: nextDescription,
         metadata: meta as Prisma.InputJsonValue,
       },
     });
+
+    // Se o nó estiver vinculado a uma rotina programada (routineId), sincroniza a confirmação no Neon
+    if (input.status === 'confirmed' && typeof meta.routineId === 'string' && meta.routineId) {
+      try {
+        const todayKey = this.getLocalDateKey(new Date(confirmedIso));
+        const routine = await this.prisma.routine.findFirst({
+          where: { id: meta.routineId, userId },
+          select: { id: true },
+        });
+        if (routine) {
+          const existingConf = await this.prisma.routineConfirmation.findFirst({
+            where: { routineId: routine.id, dataReferencia: todayKey, status: 'CONFIRMED' },
+            select: { id: true },
+          });
+          if (!existingConf) {
+            await this.prisma.routineConfirmation.create({
+              data: {
+                routineId: routine.id,
+                userId,
+                status: 'CONFIRMED',
+                dataReferencia: todayKey,
+                confirmadoEm: new Date(confirmedIso),
+                nota: cleanNote ?? 'Confirmada pelo nó da Rede Neural',
+              },
+            });
+          }
+        }
+      } catch {
+        // Não bloqueia a confirmação do nó se a rotina não existir mais
+      }
+    }
 
     // Ao confirmar individualmente, reforça conexão preventiva sem alterar nenhum outro nó pendente
     if (input.status === 'confirmed') {

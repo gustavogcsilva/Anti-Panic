@@ -7,11 +7,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
 import {
+  CONFIRMED_NODE_COLOR,
   NODE_CATEGORY_THEMES,
   computeNeural3DLayout,
   filterNodesByPeriod,
 } from '../components/neural/neuralGraphUtils';
 import { api } from '../services/api';
+import { NeuralAmbientAudioEngine } from '../services/neuralAmbientAudio';
 import type { NeuralGraphResponse } from '../types';
 
 function buildSampleGraph(): NeuralGraphResponse {
@@ -410,16 +412,17 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     expect(locationBlocks[0]).toHaveTextContent('Confirmado via GPS');
   });
 
-  it('dispara sync-progress, alterna status Já Foi Feito/Pendente no mobile e controla áudio ambiente', async () => {
+  it('confirma atividade em 1 clique pelo nó, muda cor para confirmado (#34D399) com data/hora e controla áudio de pássaros', async () => {
     const user = userEvent.setup();
     const graph = buildSampleGraph();
     graph.nodes[1] = {
       ...graph.nodes[1],
-      type: 'HABIT',
+      type: 'TRIGGER',
       label: 'Meditação 10 min',
       metadata: { status: 'pending' },
     };
 
+    const confirmedTimestamp = '2026-12-09T22:15:00.000Z';
     const predictiveMetrics = {
       aiPredictiveStatus: 'ACTIVE' as const,
       whatsappProactiveStatus: 'CONNECTED' as const,
@@ -443,7 +446,11 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
       node: {
         ...graph.nodes[1],
         intensity: 8,
-        metadata: { status: 'confirmed', confirmedBy: 'manual' },
+        metadata: {
+          status: 'confirmed',
+          confirmedAt: confirmedTimestamp,
+          confirmedBy: 'manual',
+        },
       },
       predictiveMetrics,
     });
@@ -458,8 +465,9 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
 
     expect(screen.getByText(/Análise Preditiva IA:/i)).toBeInTheDocument();
     expect(screen.getByText(/Check-in por Localização:/i)).toBeInTheDocument();
+    expect(screen.getByTestId('neural-confirmed-legend')).toBeInTheDocument();
 
-    // Controle simples de Som Ambiente (Mute/Ligado + Volume)
+    // Controle simples de Som de Canto de Pássaros (Mute/Ligado + Volume)
     const audioControl = screen.getByTestId('neural-ambient-audio-control');
     expect(audioControl).toBeInTheDocument();
     const audioToggleBtn = screen.getByRole('button', { name: /som ambiente da Rede Neural/i });
@@ -467,24 +475,50 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     const volumeSlider = screen.getByLabelText('Volume do som ambiente');
     expect(volumeSlider).toBeInTheDocument();
 
+    // Testa engine de canto de pássaros (pause / mute / volume)
+    const birdEngine = new NeuralAmbientAudioEngine();
+    birdEngine.setVolume(0.3);
+    birdEngine.setMuted(true);
+    expect(birdEngine.getState()).toEqual({ isPlaying: false, isMuted: true, volume: 0.3 });
+    birdEngine.dispose();
+
     await user.click(screen.getByRole('button', { name: /Sincronizar Rotina/i }));
     await waitFor(() => {
       expect(syncSpy).toHaveBeenCalledTimes(1);
     });
 
-    // Seleciona o nó previsto no mobile e confirma "Marcar como feito (Confirmar)"
+    // Seleciona o nó pendente no mobile e confirma em 1 clique pelo botão "Confirmar atividade"
     await user.click(screen.getByRole('button', { name: /Meditação 10 min/i }));
-    const confirmButtons = screen.getAllByRole('button', {
-      name: /Marcar como feito \(Confirmar\)/i,
-    });
+    const confirmButtons = screen.getAllByTestId('node-confirm-button');
     expect(confirmButtons.length).toBeGreaterThan(0);
+    expect(confirmButtons[0]).toHaveTextContent('Confirmar atividade');
     await user.click(confirmButtons[0]);
+
     await waitFor(() => {
-      expect(statusSpy).toHaveBeenCalledWith(graph.nodes[1].id, {
-        status: 'confirmed',
-        confirmedBy: 'manual',
-      });
+      expect(statusSpy).toHaveBeenCalledWith(
+        graph.nodes[1].id,
+        expect.objectContaining({
+          status: 'confirmed',
+          confirmedBy: 'manual',
+        })
+      );
     });
+
+    // Selo "Confirmado" com data/hora aparece após confirmação
+    const confirmedBadges = await screen.findAllByTestId('node-confirmed-badge');
+    expect(confirmedBadges.length).toBeGreaterThan(0);
+    expect(confirmedBadges[0]).toHaveTextContent(/Confirmado/i);
+
+    // Cor do nó muda para verde-esmeralda/turquesa luminoso (#34D399) quando confirmado
+    const layoutBefore = computeNeural3DLayout([graph.nodes[1]]);
+    expect(layoutBefore[0].color).not.toBe(CONFIRMED_NODE_COLOR);
+    const layoutAfter = computeNeural3DLayout([
+      {
+        ...graph.nodes[1],
+        metadata: { status: 'confirmed', confirmedAt: confirmedTimestamp },
+      },
+    ]);
+    expect(layoutAfter[0].color).toBe(CONFIRMED_NODE_COLOR);
   });
 
   it('garante aplicação global da identidade visual Azul-Marinho (#060D1F / #0B152B / #102040)', () => {
