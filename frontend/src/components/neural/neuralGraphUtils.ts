@@ -346,7 +346,6 @@ export function computeNeural3DLayout(nodes: NeuralNode[]): PositionedNeuralNode
     const z = Math.cos(goldenAngle) * 19 + ((index % 3) - 1) * 4;
     const clampedIntensity = Math.max(1, Math.min(10, Number(node.intensity) || 5));
     const pending = isNodePending(node);
-    const confirmed = isNodeConfirmed(node);
     const radius = (pending ? 1.25 : 1.55) + (clampedIntensity / 10) * 1.45;
 
     return {
@@ -355,7 +354,8 @@ export function computeNeural3DLayout(nodes: NeuralNode[]): PositionedNeuralNode
       y: theme.laneY + jitterY,
       z,
       radius,
-      color: confirmed ? CONFIRMED_NODE_COLOR : theme.color,
+      // Mantém sempre a cor original da categoria (selo verde de verificado indica confirmação)
+      color: theme.color,
     };
   });
 }

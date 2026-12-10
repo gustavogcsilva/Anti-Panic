@@ -2,6 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { AnxietyPreventionPopup } from '../components/anxiety/AnxietyPreventionPopup';
+import { BiaFollowUpOverlay } from '../components/chat/BiaFollowUpOverlay';
+import { BackendColdStartBanner } from '../components/common/BackendColdStartBanner';
+import { SavedLocationsEditor } from '../components/location/SavedLocationsEditor';
 import {
   formatNodeDateTime,
   toMinimalDisplayDescription,
@@ -19,6 +22,11 @@ import {
 import { generateAndDownloadChatReportPdf } from '../services/pdfReportGenerator';
 import type { NeuralGraphResponse } from '../types';
 import { computeAnxietyIndex } from '../utils/anxietyIndex';
+import {
+  evaluatePendingBiaFollowUp,
+  recordBiaVent,
+  setBiaFollowUpPreference,
+} from '../utils/biaFollowUp';
 import {
   buildNativeMapUrl,
   buildNativeRouteMapUrl,
@@ -543,5 +551,159 @@ describe('Consolidação Final: Retorno à Landing, Cruzamento Bia, PDF com Íco
     const popup = screen.getByTestId('anxiety-prevention-popup');
     expect(popup.textContent).toContain('Vamos desacelerar juntos');
     expect(popup.textContent).toContain('Respiração Guiada Rápida');
+  });
+});
+
+describe('Selo Verde Verificado, Aba Treinos da Academia, Landing Treino GIF, Retorno Bia 2h/3h/Pausa, Keep-Warm e Privacidade', () => {
+  it('mantém cor original do nó confirmado, exibe selo verde de verificado e filtra aba Treinos da Academia', () => {
+    const graph: NeuralGraphResponse = {
+      nodes: [
+        {
+          id: 'w-gym-1',
+          type: 'HABIT',
+          label: 'Treino na Academia: Supino e Remada',
+          description: 'Treino concluído com calma.',
+          intensity: 7,
+          createdAt: '2026-12-10T10:00:00.000Z',
+          metadata: { status: 'confirmed', category: 'gym_workout' },
+        },
+        {
+          id: 't-work-1',
+          type: 'TRIGGER',
+          label: 'Reunião tensa no trabalho',
+          description: 'Muita pressão.',
+          intensity: 7,
+          createdAt: '2026-12-10T11:00:00.000Z',
+          metadata: { status: 'confirmed' },
+        },
+      ],
+      edges: [],
+      meta: { totalNodes: 2, totalEdges: 0 },
+    };
+
+    render(
+      <MemoryRouter>
+        <NeuralNetwork3D
+          initialData={graph}
+          initialViewMode="list"
+          focusNodeId="t-work-1"
+        />
+      </MemoryRouter>
+    );
+
+    // Selo verde verificado aparece nos nós confirmados sem perder categoria original (Gatilho / Alerta)
+    expect(screen.getAllByTestId('verified-node-badge').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Gatilho / Alerta').length).toBeGreaterThan(0);
+
+    // Alterna para a aba exclusiva "Treinos da Academia"
+    fireEvent.click(screen.getByTestId('neural-domain-tab-workouts'));
+    const gymPanel = screen.getByTestId('gym-workouts-panel');
+    expect(gymPanel.textContent).toContain('Treino na Academia: Supino e Remada');
+    expect(gymPanel.textContent).not.toContain('Reunião tensa no trabalho');
+    expect(screen.getByTestId('muscle-body-map')).toBeTruthy();
+    expect(screen.getByTestId('attach-workout-photo-button')).toBeTruthy();
+  });
+
+  it('renderiza na Landing Page o exemplo de ficha anexada, animação do treino do dia e nota de privacidade de localização', () => {
+    render(
+      <MemoryRouter>
+        <Landing />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('landing-workout-showcase')).toBeTruthy();
+    expect(screen.getByTestId('landing-workout-sheet-example')).toBeTruthy();
+    expect(screen.getByTestId('landing-workout-animated-gif')).toBeTruthy();
+    expect(screen.getByTestId('landing-location-privacy-notice').textContent).toContain(
+      'apenas para contexto de rotina e bem-estar'
+    );
+  });
+
+  it('dispara pergunta contextual da Bia após 2h/3h do desabafo e respeita a opção de pausar lembretes', () => {
+    const uid = 'user-bia-followup-test';
+    const ventTime = new Date('2026-12-10T10:00:00.000Z');
+    setBiaFollowUpPreference(uid, '2h');
+    recordBiaVent(uid, 'sobrecarga forte no trabalho hoje', ventTime.toISOString());
+
+    // 1h depois -> ainda não dispara
+    expect(
+      evaluatePendingBiaFollowUp(uid, ventTime.getTime() + 60 * 60 * 1000, 'Bia')
+    ).toBeNull();
+
+    // 2h10 depois -> dispara com o assunto do desabafo
+    const pending2h = evaluatePendingBiaFollowUp(
+      uid,
+      ventTime.getTime() + 130 * 60 * 1000,
+      'Bia'
+    );
+    expect(pending2h).not.toBeNull();
+    expect(pending2h?.message).toContain('sobrecarga forte no trabalho hoje');
+
+    // Com preferência 3h -> 2h10 ainda não dispara; 3h10 dispara
+    setBiaFollowUpPreference(uid, '3h');
+    expect(
+      evaluatePendingBiaFollowUp(uid, ventTime.getTime() + 130 * 60 * 1000, 'Bia')
+    ).toBeNull();
+    const pending3h = evaluatePendingBiaFollowUp(
+      uid,
+      ventTime.getTime() + 190 * 60 * 1000,
+      'Bia'
+    );
+    expect(pending3h?.intervalLabel).toBe('3 horas');
+
+    // Com preferência pausada -> nunca dispara
+    setBiaFollowUpPreference(uid, 'paused');
+    expect(
+      evaluatePendingBiaFollowUp(uid, ventTime.getTime() + 500 * 60 * 1000, 'Bia')
+    ).toBeNull();
+
+    // Renderiza card acolhedor da Bia
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <BiaFollowUpOverlay forcedFollowUp={pending2h} forcedUserId={uid} />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(screen.getByTestId('bia-followup-card').textContent).toContain(
+      'sobrecarga forte no trabalho hoje'
+    );
+  });
+
+  it('exibe feedback amigável de keep-warm e permite pausar ou apagar todos os dados de localização', () => {
+    const onToggle = vi.fn();
+    const onChangeLocations = vi.fn();
+
+    render(
+      <div>
+        <BackendColdStartBanner forcedActive />
+        <SavedLocationsEditor
+          locationPermissionEnabled
+          onTogglePermission={onToggle}
+          savedLocations={[
+            {
+              id: 'loc-1',
+              category: 'RESIDENCIA',
+              name: 'Minha Casa',
+              latitude: -8.05,
+              longitude: -34.9,
+              radiusMeters: 150,
+            },
+          ]}
+          onChangeLocations={onChangeLocations}
+        />
+      </div>
+    );
+
+    expect(screen.getByTestId('backend-cold-start-banner').textContent).toContain(
+      'Preparando sua rede neural...'
+    );
+    expect(screen.getByTestId('location-privacy-notice').textContent).toContain(
+      'apenas para contexto de rotina e bem-estar'
+    );
+
+    fireEvent.click(screen.getByTestId('clear-location-data-button'));
+    expect(onChangeLocations).toHaveBeenCalledWith([]);
+    expect(onToggle).toHaveBeenCalledWith(false);
   });
 });

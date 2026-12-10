@@ -2,6 +2,7 @@ import {
   Brain,
   CalendarClock,
   Clock,
+  Dumbbell,
   LayoutGrid,
   Lightbulb,
   Settings,
@@ -9,11 +10,12 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { RespiraLogo } from '../components/brand/RespiraLogo';
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
 import type { FilterNodeType } from '../components/neural/neuralGraphUtils';
 import { RoutineSummaryPanel } from '../components/routine/RoutineSummaryPanel';
 
-type NeuralTab = 'neural3d' | 'timeline' | 'habits' | 'insights';
+type NeuralTab = 'neural3d' | 'workouts' | 'timeline' | 'habits' | 'insights';
 
 export function NeuralMap() {
   const [searchParams] = useSearchParams();
@@ -31,9 +33,7 @@ export function NeuralMap() {
         <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-6">
           {/* Brand Respira */}
           <Link to="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-400/40 bg-gradient-to-br from-emerald-500/20 to-cyan-500/25 text-cyan-300 shadow-sm shadow-cyan-500/20">
-              <Brain className="h-5 w-5" />
-            </div>
+            <RespiraLogo size={36} />
             <div>
               <h1 className="text-base font-extrabold leading-tight tracking-tight text-cyan-300">
                 Respira
@@ -68,7 +68,22 @@ export function NeuralMap() {
               }`}
             >
               <Brain className="h-3.5 w-3.5" />
-              <span>Rede Neural 3D</span>
+              <span>Visão Geral</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('workouts')}
+              aria-pressed={activeTab === 'workouts'}
+              data-testid="neural-tab-workouts"
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'workouts'
+                  ? 'border-emerald-400/70 bg-emerald-500/15 text-emerald-200 shadow-sm shadow-emerald-500/20'
+                  : 'border-transparent text-slate-300 hover:bg-[#0F2242] hover:text-white'
+              }`}
+            >
+              <Dumbbell className="h-3.5 w-3.5" />
+              <span>Treinos da Academia</span>
             </button>
 
             <button
@@ -143,6 +158,7 @@ export function NeuralMap() {
           <NeuralNetwork3D
             initialViewMode={viewMode}
             initialFilterType={filterType}
+            initialDomainTab={activeTab === 'workouts' ? 'workouts' : 'all'}
             focusNodeId={focusNodeId}
           />
         )}

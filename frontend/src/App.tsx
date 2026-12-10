@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AnxietyPreventionPopup } from './components/anxiety/AnxietyPreventionPopup';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/ProtectedRoute';
+import { BiaFollowUpOverlay } from './components/chat/BiaFollowUpOverlay';
 import { BackendColdStartBanner } from './components/common/BackendColdStartBanner';
 import { LocationCheckinOverlay } from './components/location/LocationCheckinOverlay';
 import { OnboardingWizard } from './components/onboarding/OnboardingWizard';
@@ -175,6 +176,7 @@ export function App() {
           <OnboardingGate />
           <LocationCheckinOverlay />
           <RoutineConfirmationOverlay />
+          <BiaFollowUpOverlay />
           <AnxietyPreventionPopup />
           <BackendColdStartBanner />
             </LocationCheckinProvider>

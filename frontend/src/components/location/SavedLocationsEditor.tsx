@@ -228,8 +228,63 @@ export function SavedLocationsEditor({
     onChangeLocations(savedLocations.filter((l) => l.id !== id));
   };
 
+  const handleClearAllLocationData = () => {
+    onChangeLocations([]);
+    onTogglePermission(false);
+    if (typeof window !== 'undefined') {
+      try {
+        for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+          const key = window.localStorage.key(i);
+          if (key && key.startsWith('respira_route_trail_')) {
+            window.localStorage.removeItem(key);
+          }
+        }
+      } catch {
+        // Ignora erro de storage
+      }
+    }
+    setStatusMessage('Todos os dados de localização foram apagados e o monitoramento foi pausado.');
+    setStatusIsError(false);
+  };
+
   return (
     <div className="space-y-3 rounded-2xl border border-navy-600/80 bg-navy-800/80 p-3.5 text-left">
+      {/* Aviso explícito de privacidade + controles rápidos de pausar/apagar */}
+      <div
+        data-testid="location-privacy-notice"
+        className="flex flex-col gap-2 rounded-xl border border-sky-400/35 bg-sky-950/35 p-3 text-xs text-sky-100"
+      >
+        <div className="flex items-start gap-2">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+          <p className="leading-relaxed">
+            <strong>Privacidade clara:</strong> sua localização é usada{' '}
+            <strong>apenas para contexto de rotina e bem-estar</strong>. Você pode pausar o uso ou
+            apagar todos os seus dados de localização a qualquer momento.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="pause-location-button"
+            onClick={() => onTogglePermission(!locationPermissionEnabled)}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-900/50 px-2.5 py-1 text-[11px] font-bold text-sky-100 transition hover:bg-sky-800/70"
+          >
+            <span>
+              {locationPermissionEnabled ? 'Pausar localização' : 'Retomar localização'}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="clear-location-data-button"
+            onClick={handleClearAllLocationData}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-950/40 px-2.5 py-1 text-[11px] font-bold text-rose-200 transition hover:bg-rose-900/60"
+          >
+            <Trash2 className="h-3 w-3" />
+            <span>Apagar dados de localização</span>
+          </button>
+        </div>
+      </div>
+
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-calm-300">

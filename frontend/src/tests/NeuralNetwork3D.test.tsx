@@ -509,16 +509,18 @@ describe('NeuralNetwork3D — Usabilidade, Responsividade e AppSec', () => {
     expect(confirmedBadges.length).toBeGreaterThan(0);
     expect(confirmedBadges[0]).toHaveTextContent(/Confirmado/i);
 
-    // Cor do nó muda para verde-esmeralda/turquesa luminoso (#34D399) quando confirmado
+    // Cor original da categoria é mantida (não pinta o corpo inteiro de verde) + exibe selo verde verificado
     const layoutBefore = computeNeural3DLayout([graph.nodes[1]]);
-    expect(layoutBefore[0].color).not.toBe(CONFIRMED_NODE_COLOR);
+    expect(layoutBefore[0].color).toBe(NODE_CATEGORY_THEMES.TRIGGER.color);
     const layoutAfter = computeNeural3DLayout([
       {
         ...graph.nodes[1],
         metadata: { status: 'confirmed', confirmedAt: confirmedTimestamp },
       },
     ]);
-    expect(layoutAfter[0].color).toBe(CONFIRMED_NODE_COLOR);
+    expect(layoutAfter[0].color).toBe(NODE_CATEGORY_THEMES.TRIGGER.color);
+    expect(layoutAfter[0].color).not.toBe(CONFIRMED_NODE_COLOR);
+    expect(screen.getAllByTestId('verified-node-badge').length).toBeGreaterThan(0);
   });
 
   it('garante aplicação global da identidade visual Azul-Marinho (#060D1F / #0B152B / #102040)', () => {

@@ -60,6 +60,7 @@ import {
 } from '../../services/pdfReportGenerator';
 import { extractNodeLocation } from '../neural/neuralGraphUtils';
 import { computeAnxietyIndex } from '../../utils/anxietyIndex';
+import { recordBiaVent, shouldTrackAsVent } from '../../utils/biaFollowUp';
 import type { ChatMessage, OnDemandSuggestionType } from '../../types';
 import { ThemeToggleButton } from '../theme/ThemeToggleButton';
 import { AudioMessageBubble } from './AudioMessageBubble';
@@ -545,6 +546,11 @@ export function FriendChatPanel({
     const withOptimistic = [...messages, optimisticUserMsg];
     setMessages(withOptimistic);
     scrollToBottom();
+
+    // Registra o tema do desabafo para retorno acolhedor da Bia após 2h/3h (se não estiver pausado)
+    if (shouldTrackAsVent(optimisticUserMsg.conteudoTexto, isCrisisPopup)) {
+      recordBiaVent(userId, optimisticUserMsg.conteudoTexto, optimisticUserMsg.criadoEm);
+    }
 
     if (!navigator.onLine) {
       await enqueueOfflineMessage({

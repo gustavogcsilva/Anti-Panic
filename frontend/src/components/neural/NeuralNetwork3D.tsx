@@ -6,6 +6,7 @@ import {
   Camera,
   CheckCircle2,
   Compass,
+  Dumbbell,
   ExternalLink,
   Focus,
   Info,
@@ -49,7 +50,6 @@ import type {
   PredictiveMetricsSummary,
 } from '../../types';
 import {
-  CONFIRMED_NODE_COLOR,
   NODE_CATEGORY_THEMES,
   NODE_PILL_STYLES,
   RELATION_COLORS,
@@ -77,6 +77,8 @@ import {
   NATIVE_MAPS_LIMITATION_NOTICE,
 } from '../../utils/nativeMaps';
 import { computeAnxietyIndex } from '../../utils/anxietyIndex';
+import { VerifiedBadge } from '../common/VerifiedBadge';
+import { GymWorkoutsPanel } from '../workout/GymWorkoutsPanel';
 import { TimelineReviewPanel } from './TimelineReviewPanel';
 
 export interface NeuralNetwork3DProps {
@@ -90,6 +92,8 @@ export interface NeuralNetwork3DProps {
   focusNodeId?: string;
   /** Limite máximo de nós requisitados (máx. 200) */
   limit?: number;
+  /** Aba de domínio inicial: todos os nós ou Treinos da Academia */
+  initialDomainTab?: 'all' | 'workouts';
 }
 
 const FILTER_OPTIONS: Array<{ value: FilterNodeType; label: string; dotClass?: string }> = [
@@ -183,7 +187,7 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
   const pending = isNodePending(node);
   const confirmed = isNodeConfirmed(node);
   const confirmedAt = getNodeConfirmedAt(node);
-  const headerAccentColor = confirmed ? CONFIRMED_NODE_COLOR : theme.color;
+  const headerAccentColor = theme.color;
 
   return (
     <div className="flex h-full flex-col gap-3.5 text-left">
@@ -220,7 +224,10 @@ const NodeDetailsContent = memo(function NodeDetailsContent({
           )}
         </div>
         <div className="min-w-0">
-          <h3 className="break-words text-base font-bold text-white">{safeLabel}</h3>
+          <div className="flex items-center gap-1.5">
+            <h3 className="break-words text-base font-bold text-white">{safeLabel}</h3>
+            {!pending && <VerifiedBadge size={18} title="Atividade confirmada" />}
+          </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${theme.badgeClass}`}
@@ -656,6 +663,7 @@ export function NeuralNetwork3D({
   initialFilterType = 'ALL',
   focusNodeId,
   limit = 200,
+  initialDomainTab = 'all',
 }: NeuralNetwork3DProps) {
   const [graphData, setGraphData] = useState<NeuralGraphResponse | null>(initialData);
   const [isLoading, setIsLoading] = useState<boolean>(!initialData);
@@ -668,6 +676,7 @@ export function NeuralNetwork3D({
   });
 
   const [selectedType, setSelectedType] = useState<FilterNodeType>(initialFilterType);
+  const [domainTab, setDomainTab] = useState<'all' | 'workouts'>(initialDomainTab);
   const [timelinePeriod, setTimelinePeriod] = useState<TimelinePeriod>('all');
   const [timelineScrubIndex, setTimelineScrubIndex] = useState<number | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -803,6 +812,10 @@ export function NeuralNetwork3D({
   useEffect(() => {
     setSelectedType(initialFilterType);
   }, [initialFilterType]);
+
+  useEffect(() => {
+    setDomainTab(initialDomainTab);
+  }, [initialDomainTab]);
 
   const loadGraph = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -1690,6 +1703,49 @@ export function NeuralNetwork3D({
       aria-label="Rede Neural 3D e Linha do Tempo"
       className="flex w-full max-w-full flex-col gap-3 overflow-x-hidden"
     >
+      {/* Navegação por abas internas: Visão Geral (Todos os Nós) vs Treinos da Academia */}
+      <div
+        role="tablist"
+        aria-label="Abas da Rede Neural"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={domainTab === 'all'}
+          data-testid="neural-domain-tab-all"
+          onClick={() => setDomainTab('all')}
+          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+            domainTab === 'all'
+              ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100 shadow-sm'
+              : 'border-[#1C355E] bg-[#081327] text-slate-300 hover:border-cyan-400/40 hover:text-white'
+          }`}
+        >
+          <Brain className="h-3.5 w-3.5" />
+          <span>Visão Geral (Todos os Nós)</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={domainTab === 'workouts'}
+          data-testid="neural-domain-tab-workouts"
+          onClick={() => setDomainTab('workouts')}
+          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+            domainTab === 'workouts'
+              ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100 shadow-sm'
+              : 'border-[#1C355E] bg-[#081327] text-slate-300 hover:border-emerald-400/40 hover:text-white'
+          }`}
+        >
+          <Dumbbell className="h-3.5 w-3.5" />
+          <span>Treinos da Academia</span>
+        </button>
+      </div>
+
+      {domainTab === 'workouts' ? (
+        <GymWorkoutsPanel nodes={allNodes} onWorkoutMutated={loadGraph} />
+      ) : (
+        <>
       {/* Palco Principal Azul-Marinho Profundo (#050B18 -> #0A162E) */}
       <div className="relative overflow-hidden rounded-3xl border border-[#172C52] bg-gradient-to-b from-[#050B18] via-[#071124] to-[#0A162E] shadow-2xl">
         {/* Status em tempo real no topo esquerdo */}
@@ -1896,23 +1952,13 @@ export function NeuralNetwork3D({
                         }`}
                       >
                         <div
-                          className={`flex max-w-[165px] items-center gap-1 truncate text-[11px] font-bold leading-tight ${
-                            confirmed ? 'text-emerald-200' : pill.title
-                          }`}
+                          className={`flex max-w-[165px] items-center gap-1 truncate text-[11px] font-bold leading-tight ${pill.title}`}
                         >
-                          {confirmed && (
-                            <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
-                          )}
                           <span className="truncate">{toSafeDisplayText(node.label)}</span>
+                          {confirmed && <VerifiedBadge size={13} className="shrink-0" />}
                         </div>
-                        <div
-                          className={`flex items-center gap-1 text-[9px] font-medium ${
-                            confirmed ? 'text-emerald-300/95' : pill.subtitle
-                          }`}
-                        >
-                          <span>
-                            ({confirmed ? 'Confirmado' : pending ? `${pill.subLabel} • Previsto` : pill.subLabel})
-                          </span>
+                        <div className={`flex items-center gap-1 text-[9px] font-medium ${pill.subtitle}`}>
+                          <span>({pending ? `${pill.subLabel} • Previsto` : pill.subLabel})</span>
                           {loc && <MapPin className="h-2.5 w-2.5 text-emerald-300" />}
                         </div>
                         <div className="mt-0.5 text-[9px] font-semibold text-slate-300/90">
@@ -2076,7 +2122,7 @@ export function NeuralNetwork3D({
                                 </span>
                                 {confirmed ? (
                                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
-                                    <CheckCircle2 className="h-3 w-3 text-emerald-300" />
+                                    <VerifiedBadge size={13} />
                                     Confirmado{confirmedAt ? ` • ${formatNodeDateTime(confirmedAt)}` : ''}
                                   </span>
                                 ) : (
@@ -2091,9 +2137,12 @@ export function NeuralNetwork3D({
                                 {formatNodeDateTime(node.createdAt)}
                               </span>
                             </div>
-                            <p className="break-words text-sm font-bold text-slate-100">
-                              {toSafeDisplayText(node.label)}
-                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <p className="break-words text-sm font-bold text-slate-100">
+                                {toSafeDisplayText(node.label)}
+                              </p>
+                              {confirmed && <VerifiedBadge size={16} />}
+                            </div>
                             {extractNodeLocation(node) && (
                               <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
                                 <MapPin className="h-3 w-3 shrink-0" />
@@ -2332,6 +2381,8 @@ export function NeuralNetwork3D({
         onSelectNode={handleSelectNode}
         onTimelineMutated={loadGraph}
       />
+        </>
+      )}
 
       {/* Bottom Sheet / Drawer Responsivo (Mobile / Tablet < lg) */}
       {selectedNode && (

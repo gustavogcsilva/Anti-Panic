@@ -17,6 +17,7 @@ import { Link } from 'react-router-dom';
 import { RespiraLogo } from '../components/brand/RespiraLogo';
 import { FeatureShowcase } from '../components/landing/FeatureShowcase';
 import { LiveProductDemo } from '../components/landing/LiveProductDemo';
+import { WorkoutDemoShowcase } from '../components/landing/WorkoutDemoShowcase';
 
 const PILLARS = [
   {
@@ -337,6 +338,25 @@ export function Landing() {
             </Link>
           }
         />
+
+        {/* 5.5 Exemplo de Ficha de Exercícios Anexada + Animação GIF do Treino do Dia */}
+        <WorkoutDemoShowcase />
+
+        {/* Nota Clara de Privacidade da Localização */}
+        <section className="mx-auto max-w-6xl px-4 pb-6 sm:px-6">
+          <div
+            data-testid="landing-location-privacy-notice"
+            className="flex items-start gap-3 rounded-2xl border border-[#BAE6FD]/80 bg-[#FFFFFF]/90 px-4 py-3.5 text-xs text-[#334155] shadow-sm"
+          >
+            <Compass className="mt-0.5 h-4 w-4 shrink-0 text-[#0284C7]" />
+            <p className="leading-relaxed">
+              <strong className="text-[#0F172A]">Privacidade em primeiro lugar:</strong> sua
+              localização é usada <strong>apenas para contexto de rotina e bem-estar</strong>. Você
+              pode <strong>pausar ou apagar seus dados de localização a qualquer momento</strong>{' '}
+              nas preferências do aplicativo.
+            </p>
+          </div>
+        </section>
 
         {/* 6. Como Funciona / O que é o Respira (Três Pilares Visuais Rápidos) */}
         <section
