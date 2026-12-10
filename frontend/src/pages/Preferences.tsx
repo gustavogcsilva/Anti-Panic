@@ -1,11 +1,20 @@
 import {
+  Camera,
   Check,
   ContactRound,
+  FileText,
+  KeyRound,
   Lock,
+  Mail,
+  MapPin,
+  Menu,
+  MessageCircleHeart,
   Music2,
   Pencil,
   Phone,
   Plus,
+  Settings,
+  ShieldCheck,
   Shuffle,
   Sparkles,
   Trash2,
@@ -13,21 +22,75 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { ChatLockSettingsCard } from '../components/chat/ChatLockSettingsCard';
 import { TrustedContactsCard } from '../components/contacts/TrustedContactsCard';
 import { AppHeader } from '../components/layout/AppHeader';
 import { SavedLocationsEditor } from '../components/location/SavedLocationsEditor';
+import { ReportsCenterPanel } from '../components/reports/ReportsCenterPanel';
 import { useAuth } from '../contexts/AuthContext';
 import { ApiError, api } from '../services/api';
 import { prefetchOfflineTracks } from '../services/audioCache';
-import type { SavedLocation, TrustedContact } from '../types';
+import { compressImageFile } from '../services/imageCompression';
+import type { AgentStyle, SavedLocation, TrustedContact } from '../types';
 import {
   formatBrazilianPhoneInput,
   normalizeBrazilianPhoneForWhatsApp,
   pickContactFromDevice,
 } from '../utils/phoneWhatsApp';
+
+type MenuSectionId =
+  | 'perfil'
+  | 'conta'
+  | 'preferencias'
+  | 'contatos'
+  | 'seguranca'
+  | 'relatorios';
+
+const MENU_SECTIONS: Array<{
+  id: MenuSectionId;
+  label: string;
+  shortLabel: string;
+  icon: typeof UserRound;
+}> = [
+  { id: 'perfil', label: 'Perfil', shortLabel: 'Perfil', icon: UserRound },
+  { id: 'conta', label: 'Configurações da Conta', shortLabel: 'Conta', icon: Settings },
+  { id: 'preferencias', label: 'Preferências & Agente (Bia)', shortLabel: 'Bia & Música', icon: Sparkles },
+  { id: 'contatos', label: 'Contatos de Confiança', shortLabel: 'Contatos', icon: Users },
+  { id: 'seguranca', label: 'Segurança & Privacidade', shortLabel: 'Segurança', icon: ShieldCheck },
+  { id: 'relatorios', label: 'Relatórios Gerados', shortLabel: 'Relatórios', icon: FileText },
+];
+
+const AGENT_STYLES: Array<{
+  id: AgentStyle;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'acolhedor',
+    label: 'Mais calmo / acolhedor',
+    description: 'Tom gentil, empático e tranquilo para desacelerar em momentos tensos.',
+  },
+  {
+    id: 'pratico',
+    label: 'Objetivo / prático',
+    description: 'Direto ao ponto, focado em passos simples e ações rápidas de alívio.',
+  },
+  {
+    id: 'reflexivo',
+    label: 'Reflexivo',
+    description: 'Ajuda você a explorar causas, gatilhos e padrões emocionais com clareza.',
+  },
+];
 
 const SUGGESTED_GENRES = [
   { id: 'acoustic', label: 'Acústico' },
@@ -44,6 +107,18 @@ const SUGGESTED_GENRES = [
 
 const DEFAULT_WA_MESSAGE =
   'Oi, estou passando por um momento de ansiedade agora. Você pode conversar comigo ou me ligar um minutinho?';
+
+function calculateAgeFromBirthDate(isoDate?: string): number | null {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const today = new Date();
+  let age = today.getFullYear() - y;
+  const monthDiff = today.getMonth() + 1 - m;
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) {
+    age -= 1;
+  }
+  return age >= 0 && age <= 130 ? age : null;
+}
 
 function buildInitialContacts(prefs?: {
   contatosConfianca?: TrustedContact[];
@@ -66,9 +141,43 @@ function buildInitialContacts(prefs?: {
 }
 
 export function Preferences() {
-  const { user, token, updateLocalPreferences, updateLocalProfile } = useAuth();
+  const { user, token, updateLocalPreferences, updateLocalProfile, updateLocalUser } = useAuth();
   const navigate = useNavigate();
 
+  const [activeSection, setActiveSection] = useState<MenuSectionId>('preferencias');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // 1. Perfil
+  const [nomePerfil, setNomePerfil] = useState(user?.nome ?? '');
+  const [dataNascimento, setDataNascimento] = useState(user?.dataNascimento ?? '');
+  const [endereco, setEndereco] = useState(user?.endereco ?? '');
+  const [fotoPerfil, setFotoPerfil] = useState<string | null>(user?.fotoPerfil ?? null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileMessage, setProfileMessage] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const profilePhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const computedAge = useMemo(
+    () => calculateAgeFromBirthDate(dataNascimento),
+    [dataNascimento]
+  );
+
+  // 2. Configurações da Conta (E-mail e Senha)
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState('');
+  const [novoEmail, setNovoEmail] = useState(user?.email ?? '');
+  const [confirmarEmail, setConfirmarEmail] = useState('');
+  const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
+
+  const [senhaAtual, setSenhaAtual] = useState('');
+  const [novaSenha, setNovaSenha] = useState('');
+  const [confirmarNovaSenha, setConfirmarNovaSenha] = useState('');
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  // 3. Preferências & Agente (Bia) + Locais Base
   const [locationPermissionEnabled, setLocationPermissionEnabled] = useState<boolean>(
     Boolean(user?.profile?.locationPermissionEnabled)
   );
@@ -78,8 +187,9 @@ export function Preferences() {
   const [isSavingLocations, setIsSavingLocations] = useState(false);
   const [locationsNotice, setLocationsNotice] = useState<string | null>(null);
 
-  const [nomeAmigo, setNomeAmigo] = useState<string>(
-    user?.preferences?.nomeAmigo ?? 'Amigo'
+  const [nomeAmigo, setNomeAmigo] = useState<string>(user?.preferences?.nomeAmigo ?? 'Bia');
+  const [estiloAgente, setEstiloAgente] = useState<AgentStyle>(
+    user?.preferences?.estiloAgente ?? 'acolhedor'
   );
   const [generosMusicais, setGenerosMusicais] = useState<string[]>(
     user?.preferences?.generosMusicais ?? []
@@ -93,7 +203,7 @@ export function Preferences() {
     user?.preferences?.modoAleatorio ?? false
   );
 
-  // Múltiplos contatos de confiança
+  // 4. Contatos de Confiança
   const [contatosConfianca, setContatosConfianca] = useState<TrustedContact[]>(() =>
     buildInitialContacts(user?.preferences)
   );
@@ -106,7 +216,12 @@ export function Preferences() {
   const [contactSyncNotice, setContactSyncNotice] = useState<string | null>(null);
   const [isSyncingAgenda, setIsSyncingAgenda] = useState(false);
 
-  const [isSaving, setIsSaving] = useState(false);
+  // 5. Segurança: apagar histórico de conversas com a Bia
+  const [isClearingChat, setIsClearingChat] = useState(false);
+  const [securityFeedback, setSecurityFeedback] = useState<string | null>(null);
+
+  const [isSavingPrefs, setIsSavingPrefs] = useState(false);
+  const [prefsNotice, setPrefsNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -115,13 +230,14 @@ export function Preferences() {
       try {
         const { preferences } = await api.getPreferences();
         if (!active) return;
-        setNomeAmigo(preferences.nomeAmigo || 'Amigo');
+        setNomeAmigo(preferences.nomeAmigo || 'Bia');
+        setEstiloAgente(preferences.estiloAgente || 'acolhedor');
         setGenerosMusicais(preferences.generosMusicais ?? []);
         setArtistasPreferidos(preferences.artistasPreferidos ?? []);
         setModoAleatorio(Boolean(preferences.modoAleatorio));
         setContatosConfianca(buildInitialContacts(preferences));
       } catch {
-        // Usa snapshot em memória se estiver sem rede
+        // Mantém snapshot em memória
       }
     };
     void loadExisting();
@@ -130,6 +246,99 @@ export function Preferences() {
     };
   }, []);
 
+  const handleSelectSection = (id: MenuSectionId) => {
+    setActiveSection(id);
+    setMobileMenuOpen(false);
+  };
+
+  // --- Handlers de Perfil ---
+  const handleProfilePhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setProfileError(null);
+    try {
+      const compressed = await compressImageFile(file);
+      const dataUri = `data:${compressed.mimeType};base64,${compressed.base64}`;
+      setFotoPerfil(dataUri);
+    } catch {
+      setProfileError('Não foi possível processar a imagem. Escolha um arquivo JPG, PNG ou WebP.');
+    }
+  };
+
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    setIsSavingProfile(true);
+    setProfileError(null);
+    setProfileMessage(null);
+    try {
+      const { user: updated } = await api.updateUserProfile({
+        nome: nomePerfil.trim(),
+        ...(dataNascimento ? { dataNascimento } : {}),
+        endereco: endereco.trim() || null,
+        fotoPerfil,
+      });
+      updateLocalUser(updated);
+      setProfileMessage('Perfil salvo com sucesso no Neon!');
+    } catch (err) {
+      setProfileError(
+        err instanceof ApiError ? err.message : 'Não foi possível salvar seu perfil agora.'
+      );
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  // --- Handlers de Conta (E-mail e Senha) ---
+  const handleUpdateEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    setIsUpdatingEmail(true);
+    setEmailError(null);
+    setEmailFeedback(null);
+    try {
+      const res = await api.changeAccountEmail({
+        senhaAtual: emailCurrentPassword,
+        novoEmail: novoEmail.trim(),
+        confirmarEmail: confirmarEmail.trim(),
+      });
+      updateLocalUser(res.user, res.token);
+      setEmailCurrentPassword('');
+      setConfirmarEmail('');
+      setEmailFeedback(res.message);
+    } catch (err) {
+      setEmailError(
+        err instanceof ApiError ? err.message : 'Não foi possível atualizar o e-mail.'
+      );
+    } finally {
+      setIsUpdatingEmail(false);
+    }
+  };
+
+  const handleUpdatePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setIsUpdatingPassword(true);
+    setPasswordError(null);
+    setPasswordFeedback(null);
+    try {
+      const res = await api.changeAccountPassword({
+        senhaAtual,
+        novaSenha,
+        confirmarNovaSenha,
+      });
+      setSenhaAtual('');
+      setNovaSenha('');
+      setConfirmarNovaSenha('');
+      setPasswordFeedback(res.message);
+    } catch (err) {
+      setPasswordError(
+        err instanceof ApiError ? err.message : 'Não foi possível alterar a senha.'
+      );
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
+  // --- Handlers de Preferências, Música e Contatos ---
   const toggleGenre = (genreId: string) => {
     setError(null);
     setModoAleatorio(false);
@@ -143,12 +352,12 @@ export function Preferences() {
   };
 
   const addCustomGenre = () => {
-    const cleaned = customGenre.trim().toLowerCase();
+    const cleaned = customGenre.trim();
     if (!cleaned) return;
     setError(null);
     setModoAleatorio(false);
-    if (!generosMusicais.includes(cleaned) && generosMusicais.length < 10) {
-      setGenerosMusicais((prev) => [...prev, cleaned]);
+    if (!generosMusicais.some((g) => g.toLowerCase() === cleaned.toLowerCase())) {
+      setGenerosMusicais((prev) => [...prev, cleaned].slice(0, 10));
     }
     setCustomGenre('');
   };
@@ -158,678 +367,984 @@ export function Preferences() {
     if (!cleaned) return;
     setError(null);
     setModoAleatorio(false);
-    if (
-      !artistasPreferidos.some((a) => a.toLowerCase() === cleaned.toLowerCase()) &&
-      artistasPreferidos.length < 10
-    ) {
-      setArtistasPreferidos((prev) => [...prev, cleaned]);
+    if (!artistasPreferidos.some((a) => a.toLowerCase() === cleaned.toLowerCase())) {
+      setArtistasPreferidos((prev) => [...prev, cleaned].slice(0, 10));
     }
     setArtistInput('');
   };
 
-  const removeArtist = (artist: string) => {
-    setArtistasPreferidos((prev) => prev.filter((item) => item !== artist));
+  const handleArtistKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      addArtist();
+    }
   };
 
-  const resetContactDraft = () => {
+  const handleSaveLocations = async () => {
+    setIsSavingLocations(true);
+    setLocationsNotice(null);
+    try {
+      const { profile } = await api.saveOnboarding({
+        hobbiesAndInterests: user?.profile?.hobbiesAndInterests ?? [],
+        currentMoment: user?.profile?.currentMoment ?? [],
+        currentMomentNote: user?.profile?.currentMomentNote ?? null,
+        scheduledActivities: user?.profile?.scheduledActivities ?? [],
+        savedLocations,
+        locationPermissionEnabled,
+      });
+      updateLocalProfile(profile);
+      setLocationsNotice('Locais base e privacidade salvos com sucesso!');
+    } catch (err) {
+      setLocationsNotice(
+        err instanceof ApiError ? err.message : 'Não foi possível salvar os locais agora.'
+      );
+    } finally {
+      setIsSavingLocations(false);
+    }
+  };
+
+  const handleAddOrUpdateContact = () => {
+    const cleanName = draftContactNome.trim();
+    const norm = normalizeBrazilianPhoneForWhatsApp(draftContactTelefone);
+    if (cleanName.length < 2) {
+      setContactFormError('Informe o nome do contato de confiança.');
+      return;
+    }
+    if (!norm.isValid) {
+      setContactFormError(norm.error || 'Informe um telefone válido com DDD.');
+      return;
+    }
+
+    const contact: TrustedContact = {
+      id: draftContactId ?? `contact-${Date.now()}`,
+      nome: cleanName,
+      telefone: norm.normalized,
+      ...(draftContactParentesco.trim() ? { parentesco: draftContactParentesco.trim() } : {}),
+      ...(draftContactMensagem.trim() ? { mensagemWhatsapp: draftContactMensagem.trim() } : {}),
+    };
+
+    setContatosConfianca((prev) => {
+      if (draftContactId) {
+        return prev.map((c) => (c.id === draftContactId ? contact : c));
+      }
+      return [...prev, contact].slice(0, 15);
+    });
+
     setDraftContactId(null);
     setDraftContactNome('');
     setDraftContactTelefone('');
     setDraftContactParentesco('');
     setDraftContactMensagem(DEFAULT_WA_MESSAGE);
     setContactFormError(null);
-    setContactSyncNotice(null);
   };
 
-  const handleSyncFromAgenda = async () => {
-    if (isSyncingAgenda) return;
+  const handlePickFromAgenda = async () => {
     setIsSyncingAgenda(true);
-    setContactFormError(null);
     setContactSyncNotice(null);
-
-    try {
-      const result = await pickContactFromDevice();
-      if (result.status === 'selected') {
-        if (result.nome) {
-          setDraftContactNome(result.nome);
-        }
-        setDraftContactTelefone(result.telefoneDisplay);
-        if (result.isValid) {
-          setContactSyncNotice(
-            `Contato importado da agenda e normalizado para WhatsApp (+${result.telefoneNormalized}). Clique em "${
-              draftContactId ? 'Atualizar contato' : 'Adicionar contato'
-            }" para confirmar.`
-          );
-        } else {
-          setContactFormError(
-            result.warning ||
-              'Número importado está incompleto. Confira o DDD antes de adicionar.'
-          );
-        }
-      } else if (result.status === 'unsupported') {
-        setContactSyncNotice(result.message);
-      } else if (result.status === 'error') {
-        setContactFormError(result.message);
-      }
-    } finally {
-      setIsSyncingAgenda(false);
-    }
-  };
-
-  const handleSaveDraftContact = () => {
     setContactFormError(null);
-    setContactSyncNotice(null);
-    const nome = draftContactNome.trim();
-    const phoneCheck = normalizeBrazilianPhoneForWhatsApp(draftContactTelefone);
-
-    if (!nome) {
-      setContactFormError('Informe o nome da pessoa de confiança.');
-      return;
-    }
-    if (!phoneCheck.isValid) {
-      setContactFormError(
-        phoneCheck.error || 'Informe um número de telefone válido com DDD.'
+    const result = await pickContactFromDevice();
+    setIsSyncingAgenda(false);
+    if (result.status === 'selected') {
+      setDraftContactNome(result.nome);
+      setDraftContactTelefone(formatBrazilianPhoneInput(result.telefoneDisplay));
+      setContactSyncNotice(
+        result.warning || `Contato "${result.nome}" importado da agenda!`
       );
-      return;
-    }
-
-    const newEntry: TrustedContact = {
-      id: draftContactId || `contact-${Date.now()}`,
-      nome,
-      telefone: phoneCheck.normalized,
-      parentesco: draftContactParentesco.trim() || undefined,
-      mensagemWhatsapp: draftContactMensagem.trim() || undefined,
-    };
-
-    if (draftContactId) {
-      setContatosConfianca((prev) =>
-        prev.map((c) => (c.id === draftContactId ? newEntry : c))
-      );
-    } else {
-      if (contatosConfianca.length >= 15) {
-        setContactFormError('Limite máximo de 15 contatos de confiança atingido.');
-        return;
-      }
-      setContatosConfianca((prev) => [...prev, newEntry]);
-    }
-
-    resetContactDraft();
-  };
-
-  const handleEditContact = (contact: TrustedContact) => {
-    const formatted = normalizeBrazilianPhoneForWhatsApp(contact.telefone);
-    setDraftContactId(contact.id);
-    setDraftContactNome(contact.nome);
-    setDraftContactTelefone(formatted.display || contact.telefone);
-    setDraftContactParentesco(contact.parentesco ?? '');
-    setDraftContactMensagem(contact.mensagemWhatsapp ?? DEFAULT_WA_MESSAGE);
-    setContactFormError(null);
-    setContactSyncNotice(null);
-  };
-
-  const handleRemoveContact = (id: string) => {
-    setContatosConfianca((prev) => prev.filter((c) => c.id !== id));
-    if (draftContactId === id) {
-      resetContactDraft();
+    } else if (result.status === 'unsupported' || result.status === 'error') {
+      setContactSyncNotice(result.message);
     }
   };
 
-  const handleKeyDownAdd = (event: KeyboardEvent<HTMLInputElement>, action: () => void) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      action();
-    }
-  };
-
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    setError(null);
-
+  const handleSavePreferences = async (event?: FormEvent) => {
+    event?.preventDefault();
     if (!modoAleatorio && generosMusicais.length === 0 && artistasPreferidos.length === 0) {
-      setError(
-        'Escolha ao menos um gênero musical, informe um artista ou ative o Modo Aleatório.'
-      );
+      setError('Escolha pelo menos um gênero musical, um artista preferido ou ative o Modo Aleatório.');
       return;
     }
 
-    // Se o usuário digitou um contato no formulário mas esqueceu de clicar em "Adicionar contato", inclui automaticamente
-    let finalContacts = [...contatosConfianca];
-    if (draftContactNome.trim() || draftContactTelefone.trim()) {
-      const phoneCheck = normalizeBrazilianPhoneForWhatsApp(draftContactTelefone);
-      if (draftContactNome.trim() && phoneCheck.isValid) {
-        const autoEntry: TrustedContact = {
-          id: draftContactId || `contact-${Date.now()}`,
-          nome: draftContactNome.trim(),
-          telefone: phoneCheck.normalized,
-          parentesco: draftContactParentesco.trim() || undefined,
-          mensagemWhatsapp: draftContactMensagem.trim() || undefined,
-        };
-        finalContacts = draftContactId
-          ? finalContacts.map((c) => (c.id === draftContactId ? autoEntry : c))
-          : [...finalContacts, autoEntry];
-      } else if (draftContactTelefone.trim() && !phoneCheck.isValid) {
-        setContactFormError(
-          phoneCheck.error || 'Complete o número de telefone com DDD antes de salvar.'
-        );
-        return;
-      }
-    }
-
-    setIsSaving(true);
-
+    setError(null);
+    setPrefsNotice(null);
+    setIsSavingPrefs(true);
     try {
       const { preferences } = await api.savePreferences({
-        nomeAmigo: nomeAmigo.trim() || 'Amigo',
+        nomeAmigo: nomeAmigo.trim() || 'Bia',
+        estiloAgente,
         generosMusicais,
         artistasPreferidos,
         modoAleatorio,
-        contatoEmergenciaNome: finalContacts[0]?.nome ?? null,
-        contatoEmergenciaTelefone: finalContacts[0]?.telefone ?? null,
-        contatosConfianca: finalContacts,
+        contatoEmergenciaNome: contatosConfianca[0]?.nome ?? null,
+        contatoEmergenciaTelefone: contatosConfianca[0]?.telefone ?? null,
+        contatosConfianca,
       });
-
       updateLocalPreferences(preferences);
-      void prefetchOfflineTracks(token);
-
-      navigate('/', { replace: true });
+      if (token) {
+        void prefetchOfflineTracks(token);
+      }
+      setPrefsNotice('Preferências salvas com sucesso!');
     } catch (err) {
       setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Não foi possível salvar suas preferências agora.'
+        err instanceof ApiError ? err.message : 'Não foi possível salvar suas preferências.'
       );
     } finally {
-      setIsSaving(false);
+      setIsSavingPrefs(false);
     }
   };
 
+  const handleClearBiaHistory = async () => {
+    setIsClearingChat(true);
+    setSecurityFeedback(null);
+    try {
+      await api.clearChatHistory();
+      setSecurityFeedback('Histórico de conversas com a Bia apagado com sucesso.');
+    } catch {
+      setSecurityFeedback('Não foi possível apagar o histórico agora. Tente novamente.');
+    } finally {
+      setIsClearingChat(false);
+    }
+  };
+
+  const activeSectionMeta =
+    MENU_SECTIONS.find((s) => s.id === activeSection) ?? MENU_SECTIONS[0];
+
   return (
-    <div className="min-h-screen bg-gradient-to-b from-calm-50 via-white to-calm-100/50">
+    <div
+      data-testid="logged-in-menu-page"
+      className="min-h-screen overflow-x-hidden bg-gradient-to-b from-calm-50 via-white to-calm-100/60 pb-12"
+    >
       <AppHeader />
 
-      <div className="mx-auto max-w-xl px-4 py-6">
-        <header className="mb-6 text-center">
-          <div className="mx-auto mb-3 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-calm-100 text-calm-700">
-            <Music2 className="h-6 w-6" />
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-3.5 py-5 sm:px-6 lg:flex-row lg:items-start">
+        {/* Mobile Menu Trigger + Pills Rápidas */}
+        <div className="flex flex-col gap-2.5 lg:hidden">
+          <div className="flex items-center justify-between rounded-2xl border border-calm-200 bg-white/95 px-4 py-3 shadow-sm">
+            <div className="flex items-center gap-2.5">
+              {fotoPerfil ? (
+                <img
+                  src={fotoPerfil}
+                  alt="Foto de perfil"
+                  className="h-9 w-9 rounded-full object-cover ring-2 ring-calm-200"
+                />
+              ) : (
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-calm-100 text-calm-700">
+                  <UserRound className="h-4 w-4" />
+                </div>
+              )}
+              <div>
+                <p className="text-xs font-bold text-slate-800">{user?.nome || 'Minha Conta'}</p>
+                <p className="text-[11px] text-calm-700">{activeSectionMeta.label}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              data-testid="mobile-menu-drawer-toggle"
+              aria-label="Abrir menu da área logada"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-calm-200 bg-calm-50 px-3 py-1.5 text-xs font-bold text-calm-800"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              <span>Menu</span>
+            </button>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-800">
-            Personalize seu refúgio emocional
-          </h1>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-            Olá, <span className="font-semibold text-calm-800">{user?.nome?.split(' ')[0]}</span>!
-            Configure seu amigo de conversa, suas músicas acolhedoras e sua rede de contatos de
-            confiança.
-          </p>
-        </header>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Seção 0: Nome do Amigo(a) de Conversa */}
-          <section className="rounded-3xl border border-calm-100 bg-white p-5 shadow-sm">
-            <h2 className="text-base font-semibold text-slate-800">
-              Quem vai conversar com você nos momentos difíceis?
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Escolha o nome do seu amigo(a) de escuta acolhedora. Você pode mudar quando quiser.
-            </p>
-
-            <div className="mt-3 flex flex-wrap gap-2">
-              {['Léo', 'Bia', 'Rafa', 'Nina', 'Dani', 'Caio'].map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onClick={() => setNomeAmigo(suggestion)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                    nomeAmigo === suggestion
-                      ? 'bg-calm-600 text-white shadow-sm'
-                      : 'bg-calm-50 text-calm-800 hover:bg-calm-100'
-                  }`}
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-
-            <div className="relative mt-3">
-              <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                maxLength={60}
-                value={nomeAmigo}
-                onChange={(e) => setNomeAmigo(e.target.value)}
-                placeholder="Digite o nome do seu amigo(a) (ex: Léo, Bia, Rafa)"
-                className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none focus:border-calm-500 focus:bg-white"
-              />
-            </div>
-          </section>
-
-          {/* Card Destacado: Modo Aleatório */}
-          <button
-            type="button"
-            onClick={() => {
-              setModoAleatorio((prev) => !prev);
-              setError(null);
-            }}
-            className={`w-full rounded-3xl border-2 p-5 text-left transition ${
-              modoAleatorio
-                ? 'border-calm-600 bg-calm-600 text-white shadow-lg shadow-calm-600/20'
-                : 'border-calm-200 bg-white text-slate-800 hover:border-calm-400'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-3.5">
-                <div
-                  className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
-                    modoAleatorio ? 'bg-white/20 text-white' : 'bg-calm-100 text-calm-700'
-                  }`}
-                >
-                  <Shuffle className="h-5 w-5" />
-                </div>
-                <div>
-                  <span className="inline-flex items-center gap-1.5 text-base font-bold">
-                    Modo Aleatório
-                    <Sparkles className="h-4 w-4" />
-                  </span>
-                  <p
-                    className={`mt-1 text-sm leading-relaxed ${
-                      modoAleatorio ? 'text-calm-50' : 'text-slate-500'
-                    }`}
-                  >
-                    Deixar o Bot escolher livremente músicas relaxantes, acolhedoras e alegres
-                    para mim.
-                  </p>
-                </div>
-              </div>
-
-              <div
-                className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
-                  modoAleatorio
-                    ? 'border-white bg-white text-calm-700'
-                    : 'border-slate-300 bg-transparent'
-                }`}
-              >
-                {modoAleatorio && <Check className="h-4 w-4 stroke-[3]" />}
-              </div>
-            </div>
-          </button>
-
-          {/* Seção 1: Gêneros Musicais */}
-          <section
-            className={`rounded-3xl border border-calm-100 bg-white p-5 shadow-sm transition ${
-              modoAleatorio ? 'opacity-60' : 'opacity-100'
-            }`}
-          >
-            <h2 className="text-base font-semibold text-slate-800">
-              1. Gêneros musicais que te fazem bem
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Toque para selecionar 2 ou 3 estilos, ou digite o seu abaixo.
-            </p>
-
-            <div className="mt-4 flex flex-wrap gap-2">
-              {SUGGESTED_GENRES.map((genre) => {
-                const selected = generosMusicais.includes(genre.id);
+          {mobileMenuOpen && (
+            <nav
+              aria-label="Menu mobile da área logada"
+              data-testid="mobile-menu-drawer"
+              className="grid grid-cols-2 gap-2 rounded-2xl border border-calm-200 bg-white p-3 shadow-lg"
+            >
+              {MENU_SECTIONS.map((sec) => {
+                const Icon = sec.icon;
+                const active = sec.id === activeSection;
                 return (
                   <button
-                    key={genre.id}
+                    key={sec.id}
                     type="button"
-                    onClick={() => toggleGenre(genre.id)}
-                    className={`rounded-full px-3.5 py-2 text-xs font-semibold transition ${
-                      selected
+                    onClick={() => handleSelectSection(sec.id)}
+                    className={`flex min-h-[42px] items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold transition ${
+                      active
                         ? 'bg-calm-600 text-white shadow-sm'
-                        : 'bg-calm-50 text-calm-800 hover:bg-calm-100'
+                        : 'bg-slate-50 text-slate-700 hover:bg-calm-50'
                     }`}
                   >
-                    {genre.label}
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{sec.shortLabel}</span>
                   </button>
                 );
               })}
+            </nav>
+          )}
+        </div>
 
-              {generosMusicais
-                .filter((g) => !SUGGESTED_GENRES.some((s) => s.id === g))
-                .map((custom) => (
-                  <span
-                    key={custom}
-                    className="inline-flex items-center gap-1 rounded-full bg-calm-600 px-3.5 py-2 text-xs font-semibold text-white"
-                  >
-                    {custom}
-                    <button
-                      type="button"
-                      onClick={() => toggleGenre(custom)}
-                      aria-label={`Remover ${custom}`}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </span>
-                ))}
-            </div>
-
-            <div className="mt-4 flex gap-2">
-              <input
-                type="text"
-                value={customGenre}
-                onChange={(e) => setCustomGenre(e.target.value)}
-                onKeyDown={(e) => handleKeyDownAdd(e, addCustomGenre)}
-                placeholder="Outro gênero (ex: bossa nova, gospel, piano)..."
-                className="flex-1 rounded-2xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-calm-500 focus:bg-white"
-              />
-              <button
-                type="button"
-                onClick={addCustomGenre}
-                className="inline-flex items-center gap-1 rounded-2xl bg-calm-100 px-4 py-2.5 text-sm font-semibold text-calm-800 transition hover:bg-calm-200"
-              >
-                <Plus className="h-4 w-4" />
-                Adicionar
-              </button>
-            </div>
-          </section>
-
-          {/* Seção 2: Cantores ou Artistas */}
-          <section
-            className={`rounded-3xl border border-calm-100 bg-white p-5 shadow-sm transition ${
-              modoAleatorio ? 'opacity-60' : 'opacity-100'
-            }`}
-          >
-            <h2 className="text-base font-semibold text-slate-800">
-              2. Cantores ou artistas que te acalmam
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Opcional — o Bot tentará buscar faixas relacionadas ou semelhantes.
-            </p>
-
-            <div className="mt-3 flex gap-2">
-              <input
-                type="text"
-                value={artistInput}
-                onChange={(e) => setArtistInput(e.target.value)}
-                onKeyDown={(e) => handleKeyDownAdd(e, addArtist)}
-                placeholder="Digite o nome de um artista e toque em +"
-                className="flex-1 rounded-2xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-calm-500 focus:bg-white"
-              />
-              <button
-                type="button"
-                onClick={addArtist}
-                className="inline-flex items-center gap-1 rounded-2xl bg-calm-100 px-4 py-2.5 text-sm font-semibold text-calm-800 transition hover:bg-calm-200"
-              >
-                <Plus className="h-4 w-4" />
-                Incluir
-              </button>
-            </div>
-
-            {artistasPreferidos.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {artistasPreferidos.map((artist) => (
-                  <span
-                    key={artist}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700"
-                  >
-                    {artist}
-                    <button
-                      type="button"
-                      onClick={() => removeArtist(artist)}
-                      aria-label={`Remover ${artist}`}
-                      className="text-slate-400 hover:text-rose-600"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </span>
-                ))}
+        {/* Desktop Sidebar Fixa */}
+        <aside
+          aria-label="Menu da Área Logada"
+          data-testid="desktop-account-sidebar"
+          className="hidden w-72 shrink-0 lg:sticky lg:top-20 lg:block"
+        >
+          <div className="rounded-3xl border border-calm-100 bg-white/95 p-4 shadow-md shadow-calm-900/5">
+            <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-4">
+              {fotoPerfil ? (
+                <img
+                  src={fotoPerfil}
+                  alt="Foto de perfil"
+                  className="h-12 w-12 rounded-full object-cover ring-2 ring-calm-200"
+                />
+              ) : (
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-calm-100 text-calm-700">
+                  <UserRound className="h-6 w-6" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-slate-800">
+                  {user?.nome || 'Usuário Respira'}
+                </p>
+                <p className="truncate text-xs text-slate-500">{user?.email}</p>
               </div>
-            )}
-          </section>
-
-          {/* Seção 3: Múltiplos Contatos de Confiança (Ligação, SMS, WhatsApp) */}
-          <section className="rounded-3xl border border-calm-100 bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-2">
-              <Users className="h-5 w-5 text-calm-700" />
-              <h2 className="text-base font-semibold text-slate-800">
-                3. Contatos de Confiança (múltiplos)
-              </h2>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Cadastre quantas pessoas quiser. Cada contato terá ações rápidas de{' '}
-              <strong>Ligação</strong>, <strong>SMS</strong> e <strong>WhatsApp</strong> na tela
-              inicial e no Modo Crise.
-            </p>
 
-            {/* Formulário de inclusão / edição */}
-            <div className="mt-4 space-y-3 rounded-2xl border border-calm-100 bg-calm-50/50 p-3.5">
+            <nav className="space-y-1">
+              {MENU_SECTIONS.map((sec) => {
+                const Icon = sec.icon;
+                const active = sec.id === activeSection;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    data-testid={`menu-nav-${sec.id}`}
+                    onClick={() => handleSelectSection(sec.id)}
+                    className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-xs font-bold transition ${
+                      active
+                        ? 'bg-calm-600 text-white shadow-sm'
+                        : 'text-slate-700 hover:bg-calm-50 hover:text-calm-800'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{sec.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </aside>
+
+        {/* Conteúdo da Seção Ativa */}
+        <main className="min-w-0 flex-1 space-y-5">
+          {/* 1. PERFIL */}
+          {activeSection === 'perfil' && (
+            <section
+              data-testid="section-perfil"
+              className="rounded-3xl border border-calm-100 bg-white/95 p-5 shadow-md sm:p-6"
+            >
+              <h2 className="text-lg font-extrabold text-slate-800">Perfil</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Personalize seus dados básicos, data de nascimento, endereço opcional e foto de
+                perfil.
+              </p>
+
+              <form onSubmit={(e) => void handleSaveProfile(e)} className="mt-5 space-y-4">
+                {/* Foto de Perfil Opcional */}
+                <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-100 bg-slate-50/70 p-4">
+                  {fotoPerfil ? (
+                    <img
+                      src={fotoPerfil}
+                      alt="Prévia da foto de perfil"
+                      className="h-16 w-16 rounded-full object-cover ring-2 ring-calm-300"
+                    />
+                  ) : (
+                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-calm-100 text-calm-700">
+                      <UserRound className="h-8 w-8" />
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => profilePhotoInputRef.current?.click()}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-calm-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-calm-700"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      <span>{fotoPerfil ? 'Alterar foto' : 'Enviar foto'}</span>
+                    </button>
+                    {fotoPerfil && (
+                      <button
+                        type="button"
+                        onClick={() => setFotoPerfil(null)}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remover foto</span>
+                      </button>
+                    )}
+                    <input
+                      ref={profilePhotoInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => void handleProfilePhotoChange(e)}
+                      className="hidden"
+                      aria-label="Selecionar foto de perfil"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Nome completo
+                    </label>
+                    <input
+                      type="text"
+                      value={nomePerfil}
+                      onChange={(e) => setNomePerfil(e.target.value)}
+                      required
+                      minLength={2}
+                      maxLength={120}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Data de nascimento{' '}
+                      {computedAge !== null && (
+                        <span className="font-semibold text-calm-700">
+                          ({computedAge} anos)
+                        </span>
+                      )}
+                    </label>
+                    <input
+                      type="date"
+                      value={dataNascimento}
+                      onChange={(e) => setDataNascimento(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Endereço residencial (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={endereco}
+                    onChange={(e) => setEndereco(e.target.value)}
+                    maxLength={220}
+                    placeholder="Rua, bairro, cidade"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                  />
+                </div>
+
+                {profileMessage && (
+                  <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                    {profileMessage}
+                  </p>
+                )}
+                {profileError && (
+                  <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                    {profileError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isSavingProfile}
+                  data-testid="save-profile-button"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-calm-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-calm-700 disabled:opacity-60"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{isSavingProfile ? 'Salvando...' : 'Salvar perfil'}</span>
+                </button>
+              </form>
+            </section>
+          )}
+
+          {/* 2. CONFIGURAÇÕES DA CONTA */}
+          {activeSection === 'conta' && (
+            <section data-testid="section-conta" className="space-y-5">
+              {/* Troca segura de E-mail */}
+              <div className="rounded-3xl border border-calm-100 bg-white/95 p-5 shadow-md sm:p-6">
+                <div className="flex items-center gap-2 text-calm-700">
+                  <Mail className="h-5 w-5" />
+                  <h2 className="text-base font-extrabold text-slate-800">Atualizar E-mail</h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Por segurança, confirme sua senha atual para alterar o e-mail da conta.
+                </p>
+
+                <form onSubmit={(e) => void handleUpdateEmail(e)} className="mt-4 space-y-3">
+                  <input
+                    type="email"
+                    required
+                    value={novoEmail}
+                    onChange={(e) => setNovoEmail(e.target.value)}
+                    placeholder="Novo e-mail"
+                    aria-label="Novo e-mail"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                  />
+                  <input
+                    type="email"
+                    required
+                    value={confirmarEmail}
+                    onChange={(e) => setConfirmarEmail(e.target.value)}
+                    placeholder="Confirmar novo e-mail"
+                    aria-label="Confirmar novo e-mail"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                  />
+                  <input
+                    type="password"
+                    required
+                    value={emailCurrentPassword}
+                    onChange={(e) => setEmailCurrentPassword(e.target.value)}
+                    placeholder="Sua senha atual"
+                    aria-label="Senha atual para alterar e-mail"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                  />
+                  {emailFeedback && (
+                    <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                      {emailFeedback}
+                    </p>
+                  )}
+                  {emailError && (
+                    <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                      {emailError}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={isUpdatingEmail}
+                    data-testid="update-email-button"
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-calm-600 px-4 py-2 text-xs font-bold text-white hover:bg-calm-700 disabled:opacity-60"
+                  >
+                    <Mail className="h-4 w-4" />
+                    <span>{isUpdatingEmail ? 'Atualizando...' : 'Atualizar e-mail'}</span>
+                  </button>
+                </form>
+              </div>
+
+              {/* Alteração segura de Senha */}
+              <div className="rounded-3xl border border-calm-100 bg-white/95 p-5 shadow-md sm:p-6">
+                <div className="flex items-center gap-2 text-calm-700">
+                  <KeyRound className="h-5 w-5" />
+                  <h2 className="text-base font-extrabold text-slate-800">Alterar Senha</h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Informe sua senha atual e escolha uma nova senha forte (mínimo 6 caracteres).
+                </p>
+
+                <form onSubmit={(e) => void handleUpdatePassword(e)} className="mt-4 space-y-3">
+                  <input
+                    type="password"
+                    required
+                    value={senhaAtual}
+                    onChange={(e) => setSenhaAtual(e.target.value)}
+                    placeholder="Senha atual"
+                    aria-label="Senha atual"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={novaSenha}
+                    onChange={(e) => setNovaSenha(e.target.value)}
+                    placeholder="Nova senha"
+                    aria-label="Nova senha"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={confirmarNovaSenha}
+                    onChange={(e) => setConfirmarNovaSenha(e.target.value)}
+                    placeholder="Confirmar nova senha"
+                    aria-label="Confirmar nova senha"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                  />
+                  {passwordFeedback && (
+                    <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                      {passwordFeedback}
+                    </p>
+                  )}
+                  {passwordError && (
+                    <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                      {passwordError}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={isUpdatingPassword}
+                    data-testid="update-password-button"
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-calm-600 px-4 py-2 text-xs font-bold text-white hover:bg-calm-700 disabled:opacity-60"
+                  >
+                    <Lock className="h-4 w-4" />
+                    <span>{isUpdatingPassword ? 'Salvando...' : 'Alterar senha'}</span>
+                  </button>
+                </form>
+              </div>
+            </section>
+          )}
+
+          {/* 3. PREFERÊNCIAS & AGENTE (BIA) + MÚSICA + LOCAIS BASE */}
+          {activeSection === 'preferencias' && (
+            <section data-testid="section-preferencias" className="space-y-5">
+              <form
+                onSubmit={(e) => void handleSavePreferences(e)}
+                className="space-y-5 rounded-3xl border border-calm-100 bg-white/95 p-5 shadow-md sm:p-6"
+              >
+                {/* Quem vai conversar com você (Agente) */}
+                <div>
+                  <div className="flex items-center gap-2 text-calm-700">
+                    <MessageCircleHeart className="h-5 w-5" />
+                    <h2 className="text-base font-extrabold text-slate-800">
+                      Quem vai conversar com você (Agente)
+                    </h2>
+                  </div>
+                  <div className="mt-3">
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Nome / forma de tratamento do agente
+                    </label>
+                    <input
+                      type="text"
+                      value={nomeAmigo}
+                      onChange={(e) => setNomeAmigo(e.target.value)}
+                      maxLength={60}
+                      placeholder="Ex.: Bia, Léo, Amigo..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800"
+                    />
+                  </div>
+
+                  <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                    {AGENT_STYLES.map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setEstiloAgente(st.id)}
+                        aria-pressed={estiloAgente === st.id}
+                        className={`rounded-2xl border p-3 text-left transition ${
+                          estiloAgente === st.id
+                            ? 'border-calm-500 bg-calm-50 shadow-sm'
+                            : 'border-slate-200 bg-white hover:border-calm-300'
+                        }`}
+                      >
+                        <p className="text-xs font-extrabold text-slate-800">{st.label}</p>
+                        <p className="mt-1 text-[11px] leading-snug text-slate-600">
+                          {st.description}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Música & Bem-estar */}
+                <div className="border-t border-slate-100 pt-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-calm-700">
+                      <Music2 className="h-5 w-5" />
+                      <h2 className="text-base font-extrabold text-slate-800">
+                        Música &amp; Bem-estar
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setModoAleatorio((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                        modoAleatorio
+                          ? 'border-calm-500 bg-calm-600 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <Shuffle className="h-3.5 w-3.5" />
+                      <span>Modo aleatório</span>
+                    </button>
+                  </div>
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    Escolha gêneros musicais que fazem bem e seus cantores/artistas preferidos.
+                  </p>
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {SUGGESTED_GENRES.map((g) => {
+                      const selected = generosMusicais.includes(g.id);
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => toggleGenre(g.id)}
+                          className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                            selected
+                              ? 'border-calm-600 bg-calm-600 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-calm-300'
+                          }`}
+                        >
+                          {g.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      type="text"
+                      value={customGenre}
+                      onChange={(e) => setCustomGenre(e.target.value)}
+                      placeholder="Outro gênero musical (ex.: MPB calma)"
+                      className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={addCustomGenre}
+                      className="inline-flex items-center gap-1 rounded-xl border border-calm-300 bg-calm-50 px-3 py-2 text-xs font-bold text-calm-800"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Adicionar
+                    </button>
+                  </div>
+
+                  <div className="mt-4">
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Cantores / Artistas preferidos
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={artistInput}
+                        onChange={(e) => setArtistInput(e.target.value)}
+                        onKeyDown={handleArtistKeyDown}
+                        placeholder="Ex.: Ludovico Einaudi, Coldplay, ANAVITÓRIA..."
+                        className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={addArtist}
+                        className="inline-flex items-center gap-1 rounded-xl border border-calm-300 bg-calm-50 px-3 py-2 text-xs font-bold text-calm-800"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Incluir
+                      </button>
+                    </div>
+                    {artistasPreferidos.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {artistasPreferidos.map((artist) => (
+                          <span
+                            key={artist}
+                            className="inline-flex items-center gap-1 rounded-full bg-calm-100 px-2.5 py-1 text-xs font-semibold text-calm-800"
+                          >
+                            {artist}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setArtistasPreferidos((prev) => prev.filter((a) => a !== artist))
+                              }
+                              aria-label={`Remover ${artist}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {error && (
+                  <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                    {error}
+                  </p>
+                )}
+                {prefsNotice && (
+                  <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                    {prefsNotice}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={isSavingPrefs}
+                    data-testid="save-preferences-button"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-calm-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-calm-700 disabled:opacity-60"
+                  >
+                    <Check className="h-4 w-4" />
+                    <span>{isSavingPrefs ? 'Salvando...' : 'Salvar preferências'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/')}
+                    className="inline-flex min-h-[44px] items-center rounded-2xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Ir para Início
+                  </button>
+                </div>
+              </form>
+
+              {/* Locais Base & Check-in Inteligente no App */}
+              <div className="rounded-3xl border border-calm-100 bg-white/95 p-5 shadow-md sm:p-6">
+                <div className="flex items-center gap-2 text-calm-700">
+                  <MapPin className="h-5 w-5" />
+                  <h2 className="text-base font-extrabold text-slate-800">
+                    Locais Base &amp; Check-in Inteligente no App
+                  </h2>
+                </div>
+                <p
+                  data-testid="base-locations-guidance"
+                  className="mt-1.5 text-xs leading-relaxed text-slate-600"
+                >
+                  Cadastre sua Residência, Trabalho, Faculdade/Curso e Academia. Ao detectar
+                  mudanças de local ou visitas a restaurantes/parques, o Respira exibe uma
+                  notificação acolhedora no próprio app para você registrar como foi na Rede Neural
+                  3D.
+                </p>
+
+                <div className="mt-4">
+                  <SavedLocationsEditor
+                    locationPermissionEnabled={locationPermissionEnabled}
+                    onTogglePermission={setLocationPermissionEnabled}
+                    savedLocations={savedLocations}
+                    onChangeLocations={setSavedLocations}
+                  />
+                </div>
+
+                {locationsNotice && (
+                  <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                    {locationsNotice}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isSavingLocations}
+                  onClick={() => void handleSaveLocations()}
+                  className="mt-3 inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-calm-600 px-4 py-2 text-xs font-bold text-white hover:bg-calm-700 disabled:opacity-60"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{isSavingLocations ? 'Salvando locais...' : 'Salvar Locais Base'}</span>
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* 4. CONTATOS DE CONFIANÇA */}
+          {activeSection === 'contatos' && (
+            <section
+              data-testid="section-contatos"
+              className="space-y-4 rounded-3xl border border-calm-100 bg-white/95 p-5 shadow-md sm:p-6"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-calm-800">
-                  {draftContactId ? 'Editando contato' : 'Novo contato de confiança'}
-                </span>
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-800">
+                    Contatos de Confiança
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Cadastre pessoas próximas para acionamento rápido em momentos de crise ou pelo
+                    Botão Antipânico.
+                  </p>
+                </div>
                 <button
                   type="button"
                   disabled={isSyncingAgenda}
-                  onClick={() => void handleSyncFromAgenda()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-calm-300 bg-white px-3 py-1.5 text-xs font-semibold text-calm-800 shadow-xs transition hover:bg-calm-50 disabled:opacity-50"
+                  onClick={() => void handlePickFromAgenda()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-calm-300 bg-calm-50 px-3 py-1.5 text-xs font-bold text-calm-800 hover:bg-calm-100"
                 >
-                  <ContactRound className="h-3.5 w-3.5 text-calm-600" />
-                  {isSyncingAgenda ? 'Abrindo agenda...' : 'Sincronizar com a agenda'}
+                  <ContactRound className="h-4 w-4" />
+                  <span>Sincronizar com a agenda</span>
                 </button>
               </div>
 
               {contactSyncNotice && (
-                <div
-                  role="status"
-                  className="rounded-xl border border-calm-200 bg-white px-3 py-2 text-xs leading-relaxed text-calm-800"
-                >
+                <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-medium text-sky-800">
                   {contactSyncNotice}
-                </div>
+                </p>
               )}
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <div className="relative">
-                  <UserRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={draftContactNome}
-                    onChange={(e) => setDraftContactNome(e.target.value)}
-                    placeholder="Nome (ex: Mãe, Ana, Dr. João)"
-                    className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 outline-none focus:border-calm-500"
-                  />
-                </div>
-
-                <div className="relative">
-                  <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="tel"
-                    maxLength={20}
-                    value={draftContactTelefone}
-                    onChange={(e) => {
-                      setContactFormError(null);
-                      setDraftContactTelefone(formatBrazilianPhoneInput(e.target.value));
-                    }}
-                    placeholder="DDD + número (ex: (81) 98463-0516)"
-                    className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 outline-none focus:border-calm-500"
-                  />
-                </div>
-              </div>
-
-              <input
-                type="text"
-                maxLength={60}
-                value={draftContactParentesco}
-                onChange={(e) => setDraftContactParentesco(e.target.value)}
-                placeholder="Vínculo / parentesco (opcional — ex: Mãe, Melhor amiga, Terapeuta)"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-calm-500"
-              />
-
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Mensagem de apoio padrão (SMS / WhatsApp):
-                </label>
-                <textarea
-                  rows={2}
-                  maxLength={300}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  type="text"
+                  value={draftContactNome}
+                  onChange={(e) => setDraftContactNome(e.target.value)}
+                  placeholder="Nome do contato"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800"
+                />
+                <input
+                  type="tel"
+                  value={draftContactTelefone}
+                  onChange={(e) =>
+                    setDraftContactTelefone(formatBrazilianPhoneInput(e.target.value))
+                  }
+                  placeholder="(DDD) 99999-9999"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800"
+                />
+                <input
+                  type="text"
+                  value={draftContactParentesco}
+                  onChange={(e) => setDraftContactParentesco(e.target.value)}
+                  placeholder="Parentesco / relação (ex.: Mãe, Amigo)"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800"
+                />
+                <input
+                  type="text"
                   value={draftContactMensagem}
                   onChange={(e) => setDraftContactMensagem(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-calm-500"
+                  placeholder="Mensagem rápida de apoio"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800"
                 />
               </div>
 
               {contactFormError && (
-                <p className="text-xs font-medium text-rose-600">{contactFormError}</p>
+                <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                  {contactFormError}
+                </p>
               )}
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={handleSaveDraftContact}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-calm-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-calm-700"
+                  onClick={handleAddOrUpdateContact}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-calm-600 px-4 py-2 text-xs font-bold text-white hover:bg-calm-700"
                 >
                   <Plus className="h-4 w-4" />
-                  {draftContactId ? 'Atualizar contato' : 'Adicionar contato'}
+                  <span>{draftContactId ? 'Atualizar contato' : 'Adicionar contato'}</span>
                 </button>
-                {draftContactId && (
-                  <button
-                    type="button"
-                    onClick={resetContactDraft}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                  >
-                    Cancelar edição
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={isSavingPrefs}
+                  onClick={() => void handleSavePreferences()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>Salvar lista de contatos</span>
+                </button>
               </div>
-            </div>
 
-            {/* Lista gerenciável de contatos cadastrados */}
-            {contatosConfianca.length > 0 && (
-              <div className="mt-4 space-y-2.5">
-                <p className="text-xs font-semibold text-slate-600">
-                  Contatos cadastrados ({contatosConfianca.length}):
-                </p>
-
-                {contatosConfianca.map((contact) => (
-                  <div
-                    key={contact.id}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-slate-800">
-                        {contact.nome}{' '}
-                        {contact.parentesco && (
-                          <span className="ml-1 rounded-full bg-calm-100 px-2 py-0.5 text-[10px] font-semibold text-calm-800">
-                            {contact.parentesco}
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {normalizeBrazilianPhoneForWhatsApp(contact.telefone).display ||
-                          contact.telefone}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleEditContact(contact)}
-                        title="Editar contato"
-                        aria-label={`Editar ${contact.nome}`}
-                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-calm-100 hover:text-calm-800"
+              {contatosConfianca.length > 0 && (
+                <div className="space-y-2 border-t border-slate-100 pt-4">
+                  <TrustedContactsCard contacts={contatosConfianca} />
+                  <ul className="space-y-1.5">
+                    {contatosConfianca.map((c) => (
+                      <li
+                        key={c.id}
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
                       >
-                        <Pencil className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveContact(contact.id)}
-                        title="Remover contato"
-                        aria-label={`Remover ${contact.nome}`}
-                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-100 hover:text-rose-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-
-                {/* Prévia interativa das ações rápidas */}
-                <div className="pt-2">
-                  <TrustedContactsCard
-                    contacts={contatosConfianca}
-                    showManageLink={false}
-                  />
+                        <div className="flex items-center gap-2">
+                          <Phone className="h-3.5 w-3.5 text-calm-600" />
+                          <span className="font-bold text-slate-800">{c.nome}</span>
+                          {c.parentesco && (
+                            <span className="text-slate-500">({c.parentesco})</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftContactId(c.id);
+                              setDraftContactNome(c.nome);
+                              setDraftContactTelefone(formatBrazilianPhoneInput(c.telefone));
+                              setDraftContactParentesco(c.parentesco ?? '');
+                              setDraftContactMensagem(c.mensagemWhatsapp ?? DEFAULT_WA_MESSAGE);
+                            }}
+                            aria-label={`Editar ${c.nome}`}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-white"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setContatosConfianca((prev) => prev.filter((item) => item.id !== c.id))
+                            }
+                            aria-label={`Remover ${c.nome}`}
+                            className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-              </div>
-            )}
-          </section>
-
-          {/* Seção 4: Acesso Opcional por Senha às Conversas */}
-          <section className="rounded-3xl border border-calm-100 bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-2">
-              <Lock className="h-5 w-5 text-calm-700" />
-              <h2 className="text-base font-semibold text-slate-800">
-                4. Acesso às Conversas (Privacidade)
-              </h2>
-            </div>
-            <p className="mt-0.5 mb-3.5 text-xs text-slate-500">
-              Escolha se deseja acessar suas conversas diretamente (<strong>sem senha</strong>)
-              ou exigir uma senha antes de exibi-las (<strong>com senha</strong>).
-            </p>
-            <ChatLockSettingsCard userId={user?.id ?? 'anonymous'} />
-          </section>
-
-          {/* Seção 5: Geolocalização e Locais de Referência (Geofence) */}
-          <section className="rounded-3xl border border-calm-100 bg-white p-5 shadow-sm">
-            <h2 className="mb-3 text-base font-semibold text-slate-800">
-              5. Locais de Bem-Estar e Geofence (Opcional)
-            </h2>
-            <SavedLocationsEditor
-              locationPermissionEnabled={locationPermissionEnabled}
-              onTogglePermission={setLocationPermissionEnabled}
-              savedLocations={savedLocations}
-              onChangeLocations={setSavedLocations}
-            />
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              {locationsNotice ? (
-                <p className="text-xs font-medium text-emerald-400">{locationsNotice}</p>
-              ) : (
-                <span />
               )}
-              <button
-                type="button"
-                disabled={isSavingLocations}
-                onClick={async () => {
-                  setIsSavingLocations(true);
-                  setLocationsNotice(null);
-                  try {
-                    const res = await api.updateOnboardingLocations({
-                      locationPermissionEnabled,
-                      savedLocations,
-                    });
-                    updateLocalProfile(res.profile);
-                    setLocationsNotice('Locais e permissão de localização salvos!');
-                  } catch {
-                    setLocationsNotice('Não foi possível salvar os locais agora.');
-                  } finally {
-                    setIsSavingLocations(false);
-                  }
-                }}
-                className="min-h-[44px] rounded-xl bg-calm-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-calm-500 disabled:opacity-60"
-              >
-                {isSavingLocations ? 'Salvando locais...' : 'Salvar locais de referência'}
-              </button>
-            </div>
-          </section>
-
-          {error && (
-            <div
-              role="alert"
-              className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
-            >
-              {error}
-            </div>
+            </section>
           )}
 
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="w-full rounded-2xl bg-calm-600 px-5 py-4 text-base font-semibold text-white shadow-lg shadow-calm-600/20 transition hover:bg-calm-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-          >
-            {isSaving
-              ? 'Salvando e preparando suas músicas...'
-              : 'Salvar e ir para o Botão de Pânico'}
-          </button>
-        </form>
+          {/* 5. SEGURANÇA & PRIVACIDADE */}
+          {activeSection === 'seguranca' && (
+            <section data-testid="section-seguranca" className="space-y-5">
+              <div className="rounded-3xl border border-calm-100 bg-white/95 p-5 shadow-md sm:p-6">
+                <div className="flex items-center gap-2 text-calm-700">
+                  <ShieldCheck className="h-5 w-5" />
+                  <h2 className="text-base font-extrabold text-slate-800">
+                    Segurança da Conta &amp; Controle das Conversas
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Gerencie senha, e-mail, privacidade das conversas com a Bia e dados de
+                  localização em um só lugar.
+                </p>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSection('conta')}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-calm-200 bg-calm-50 px-3.5 py-2 text-xs font-bold text-calm-800 hover:bg-calm-100"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>Alterar senha ou e-mail</span>
+                  </button>
+                  <Link
+                    to="/chat"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    <MessageCircleHeart className="h-3.5 w-3.5" />
+                    <span>Visualizar conversas com a Bia</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSection('relatorios')}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Exportar histórico em PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isClearingChat}
+                    onClick={() => void handleClearBiaHistory()}
+                    data-testid="security-clear-chat-button"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>
+                      {isClearingChat ? 'Apagando...' : 'Apagar histórico de conversas'}
+                    </span>
+                  </button>
+                </div>
+
+                {securityFeedback && (
+                  <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                    {securityFeedback}
+                  </p>
+                )}
+              </div>
+
+              <ChatLockSettingsCard userId={user?.id ?? 'anonymous'} />
+            </section>
+          )}
+
+          {/* 6. RELATÓRIOS GERADOS (5 SUBGRUPOS COM PDF + ÍCONE OFICIAL) */}
+          {activeSection === 'relatorios' && (
+            <section
+              data-testid="section-relatorios"
+              className="rounded-3xl border border-calm-100 bg-white/95 p-5 shadow-md sm:p-6"
+            >
+              <div className="mb-4 flex items-center gap-2 text-calm-700">
+                <FileText className="h-5 w-5" />
+                <h2 className="text-base font-extrabold text-slate-800">
+                  Relatórios Gerados (PDF com Ícone do Respira)
+                </h2>
+              </div>
+              <ReportsCenterPanel
+                userName={user?.nome ?? 'Usuário'}
+                friendName={nomeAmigo || 'Bia'}
+              />
+            </section>
+          )}
+        </main>
       </div>
     </div>
   );

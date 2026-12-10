@@ -78,6 +78,7 @@ export interface AnalyzeVisionInput {
   nodeId?: string;
   locationName?: string;
   routineId?: string;
+  recordedAt?: string;
 }
 
 export interface AnalyzeVisionResult {
@@ -477,7 +478,10 @@ export class VisionService {
           ? this.normalizeBookPayload(rawAi, cleanNote)
           : buildFallbackBook(cleanNote);
 
-    const now = new Date();
+    const now =
+      input.recordedAt && !Number.isNaN(new Date(input.recordedAt).getTime())
+        ? new Date(input.recordedAt)
+        : new Date();
     const todayKey = getLocalDateKey(now);
 
     const fullDetails =
@@ -565,6 +569,7 @@ export class VisionService {
           label: analysis.title.slice(0, 160),
           description: analysis.minimalistInsight.slice(0, 500),
           intensity: 9,
+          createdAt: now,
           metadata: nodeMetadata as Prisma.InputJsonValue,
         },
       });

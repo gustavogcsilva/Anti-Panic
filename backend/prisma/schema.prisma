@@ -17,6 +17,8 @@ model User {
   email             String           @unique @db.VarChar(255)
   senhaHash         String           @map("senha_hash")
   dataNascimento    DateTime         @map("data_nascimento") @db.Date
+  endereco          String?          @map("endereco") @db.VarChar(220)
+  fotoPerfil        String?          @map("foto_perfil")
   resetToken        String?          @map("reset_token") @db.VarChar(128)
   resetTokenExpires DateTime?        @map("reset_token_expires")
   criadoEm          DateTime         @default(now()) @map("criado_em")
@@ -41,6 +43,7 @@ model UserPreferences {
   id                        String   @id @default(uuid()) @db.Uuid
   userId                    String   @unique @map("user_id") @db.Uuid
   nomeAmigo                 String   @default("Amigo") @map("nome_amigo") @db.VarChar(60)
+  estiloAgente              String   @default("acolhedor") @map("estilo_agente") @db.VarChar(32)
   temaNoturno               Boolean  @default(false) @map("tema_noturno")
   generosMusicais           String[] @default([]) @map("generos_musicais")
   artistasPreferidos        String[] @default([]) @map("artistas_preferidos")

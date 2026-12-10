@@ -8,9 +8,12 @@ export interface TrustedContact {
 
 export type OnDemandSuggestionType = 'exercise' | 'book' | 'music';
 
+export type AgentStyle = 'acolhedor' | 'pratico' | 'reflexivo';
+
 export interface UserPreferences {
   id?: string;
   nomeAmigo?: string;
+  estiloAgente?: AgentStyle;
   temaNoturno?: boolean;
   generosMusicais: string[];
   artistasPreferidos: string[];
@@ -291,6 +294,8 @@ export interface AuthUser {
   nome: string;
   email: string;
   dataNascimento: string;
+  endereco?: string | null;
+  fotoPerfil?: string | null;
   hasPreferences: boolean;
   onboardingCompleted?: boolean;
   profile?: UserProfile | null;

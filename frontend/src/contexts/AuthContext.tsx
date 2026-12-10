@@ -36,6 +36,7 @@ interface AuthContextValue {
   refreshUser: () => Promise<void>;
   updateLocalPreferences: (preferences: UserPreferences) => void;
   updateLocalProfile: (profile: UserProfile) => void;
+  updateLocalUser: (nextUser: AuthUser, nextToken?: string) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -194,6 +195,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const updateLocalUser = useCallback((nextUser: AuthUser, nextToken?: string) => {
+    setUser(nextUser);
+    writeStoredUser(nextUser);
+    if (nextToken) {
+      setToken(nextToken);
+      try {
+        window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, nextToken);
+      } catch {
+        // Ignora
+      }
+    }
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -208,6 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshUser,
       updateLocalPreferences,
       updateLocalProfile,
+      updateLocalUser,
     }),
     [
       user,
@@ -219,6 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshUser,
       updateLocalPreferences,
       updateLocalProfile,
+      updateLocalUser,
     ]
   );
 

@@ -20,6 +20,15 @@ authRouter.post('/login', authAttemptLimiter, (req, res, next) =>
   authController.login(req, res, next)
 );
 authRouter.get('/me', authMiddleware, (req, res, next) => authController.me(req, res, next));
+authRouter.patch('/profile', authMiddleware, authAttemptLimiter, (req, res, next) =>
+  authController.updateProfile(req, res, next)
+);
+authRouter.patch('/account/email', authMiddleware, authAttemptLimiter, (req, res, next) =>
+  authController.changeEmail(req, res, next)
+);
+authRouter.patch('/account/password', authMiddleware, authAttemptLimiter, (req, res, next) =>
+  authController.changePassword(req, res, next)
+);
 authRouter.post('/forgot-password', authAttemptLimiter, (req, res, next) =>
   authController.forgotPassword(req, res, next)
 );

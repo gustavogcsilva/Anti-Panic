@@ -33,11 +33,14 @@ export interface SerializedUser {
   nome: string;
   email: string;
   dataNascimento: string;
+  endereco: string | null;
+  fotoPerfil: string | null;
   hasPreferences: boolean;
   onboardingCompleted: boolean;
   profile: SerializedUserProfile | null;
   preferences: {
     nomeAmigo: string;
+    estiloAgente: string;
     temaNoturno: boolean;
     generosMusicais: string[];
     artistasPreferidos: string[];
@@ -68,6 +71,8 @@ function serializeUser(user: {
   nome: string;
   email: string;
   dataNascimento: Date;
+  endereco?: string | null;
+  fotoPerfil?: string | null;
   preferences: UserPreferences | null;
   profile?: UserProfile | null;
 }): SerializedUser {
@@ -78,12 +83,15 @@ function serializeUser(user: {
     nome: user.nome,
     email: user.email,
     dataNascimento: user.dataNascimento.toISOString().slice(0, 10),
+    endereco: user.endereco ?? null,
+    fotoPerfil: user.fotoPerfil ?? null,
     hasPreferences: hasConfiguredPreferences(user.preferences),
     onboardingCompleted: Boolean(serializedProfile?.onboardingCompleted),
     profile: serializedProfile,
     preferences: user.preferences
       ? {
           nomeAmigo: user.preferences.nomeAmigo || 'Amigo',
+          estiloAgente: user.preferences.estiloAgente || 'acolhedor',
           temaNoturno: Boolean(user.preferences.temaNoturno),
           generosMusicais: user.preferences.generosMusicais,
           artistasPreferidos: user.preferences.artistasPreferidos,
@@ -259,6 +267,133 @@ export class AuthService {
         resetToken: null,
         resetTokenExpires: null,
       },
+    });
+  }
+
+  public async updateProfile(
+    userId: string,
+    input: {
+      nome?: string;
+      dataNascimento?: string;
+      endereco?: string | null;
+      fotoPerfil?: string | null;
+    }
+  ): Promise<SerializedUser> {
+    const updateData: {
+      nome?: string;
+      dataNascimento?: Date;
+      endereco?: string | null;
+      fotoPerfil?: string | null;
+    } = {};
+
+    if (input.nome !== undefined) {
+      const cleanName = input.nome.replace(/[<>"'`\\]/g, '').trim().slice(0, 120);
+      if (cleanName.length < 2) {
+        throw new AppError('Informe um nome válido com pelo menos 2 caracteres.', 400);
+      }
+      updateData.nome = cleanName;
+    }
+
+    if (input.dataNascimento !== undefined) {
+      const parsed = new Date(`${input.dataNascimento}T00:00:00.000Z`);
+      if (Number.isNaN(parsed.getTime()) || parsed > new Date()) {
+        throw new AppError('Data de nascimento inválida.', 400);
+      }
+      updateData.dataNascimento = parsed;
+    }
+
+    if (input.endereco !== undefined) {
+      updateData.endereco = input.endereco
+        ? input.endereco.replace(/[<>"'`\\]/g, '').trim().slice(0, 220) || null
+        : null;
+    }
+
+    if (input.fotoPerfil !== undefined) {
+      if (input.fotoPerfil === null || input.fotoPerfil === '') {
+        updateData.fotoPerfil = null;
+      } else {
+        const isSafeImage = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(
+          input.fotoPerfil
+        );
+        if (!isSafeImage || input.fotoPerfil.length > 420_000) {
+          throw new AppError('Foto de perfil inválida ou acima do tamanho permitido.', 400);
+        }
+        updateData.fotoPerfil = input.fotoPerfil;
+      }
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: updateData,
+      include: { preferences: true, profile: true },
+    });
+
+    return serializeUser(updated);
+  }
+
+  public async changeEmail(
+    userId: string,
+    input: { senhaAtual: string; novoEmail: string }
+  ): Promise<{ token: string; user: SerializedUser }> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { preferences: true, profile: true },
+    });
+    if (!user) {
+      throw new AppError('Usuário não encontrado.', 404);
+    }
+
+    const validPassword = await comparePassword(input.senhaAtual, user.senhaHash);
+    if (!validPassword) {
+      throw new AppError('Senha atual incorreta.', 401);
+    }
+
+    const normalizedEmail = input.novoEmail.trim().toLowerCase();
+    if (normalizedEmail !== user.email) {
+      const conflict = await this.prisma.user.findUnique({
+        where: { email: normalizedEmail },
+        select: { id: true },
+      });
+      if (conflict && conflict.id !== userId) {
+        throw new AppError('Este e-mail já está sendo utilizado por outra conta.', 409);
+      }
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { email: normalizedEmail },
+      include: { preferences: true, profile: true },
+    });
+
+    const token = signAuthToken({
+      sub: updated.id,
+      email: updated.email,
+    });
+
+    return { token, user: serializeUser(updated) };
+  }
+
+  public async changePassword(
+    userId: string,
+    input: { senhaAtual: string; novaSenha: string }
+  ): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, senhaHash: true },
+    });
+    if (!user) {
+      throw new AppError('Usuário não encontrado.', 404);
+    }
+
+    const validPassword = await comparePassword(input.senhaAtual, user.senhaHash);
+    if (!validPassword) {
+      throw new AppError('Senha atual incorreta.', 401);
+    }
+
+    const newHash = await hashPassword(input.novaSenha);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { senhaHash: newHash },
     });
   }
 }

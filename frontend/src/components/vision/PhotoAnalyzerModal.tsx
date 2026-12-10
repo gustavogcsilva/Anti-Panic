@@ -15,6 +15,12 @@ import { api } from '../../services/api';
 import { compressImageFile, type CompressedImageResult } from '../../services/imageCompression';
 import type { VisionAnalyzeResponse, VisionMode } from '../../types';
 import { toSafeDisplayText } from '../neural/neuralGraphUtils';
+import {
+  formatLocalDateIso,
+  resolveWorkoutReferenceIso,
+  WorkoutDateSelector,
+  type WorkoutDatePreset,
+} from '../workout/WorkoutDateSelector';
 import { MuscleBodyMap } from './MuscleBodyMap';
 
 interface PhotoAnalyzerModalProps {
@@ -37,6 +43,8 @@ export function PhotoAnalyzerModal({
   onAnalyzed,
 }: PhotoAnalyzerModalProps) {
   const [mode, setMode] = useState<VisionMode>(initialMode);
+  const [datePreset, setDatePreset] = useState<WorkoutDatePreset>('today');
+  const [customDate, setCustomDate] = useState<string>(() => formatLocalDateIso(new Date()));
   const [compressed, setCompressed] = useState<CompressedImageResult | null>(null);
   const [userNote, setUserNote] = useState('');
   const [isCompressing, setIsCompressing] = useState(false);
@@ -50,6 +58,8 @@ export function PhotoAnalyzerModal({
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode);
+      setDatePreset('today');
+      setCustomDate(formatLocalDateIso(new Date()));
       setCompressed(null);
       setUserNote('');
       setErrorMessage(null);
@@ -90,6 +100,7 @@ export function PhotoAnalyzerModal({
     setErrorMessage(null);
 
     try {
+      const recordedAt = resolveWorkoutReferenceIso(datePreset, customDate);
       const response = await api.analyzeVisionPhoto({
         mode,
         imageBase64: compressed.base64,
@@ -98,6 +109,7 @@ export function PhotoAnalyzerModal({
         ...(targetNodeId ? { nodeId: targetNodeId } : {}),
         ...(targetLocationName ? { locationName: targetLocationName } : {}),
         ...(targetRoutineId ? { routineId: targetRoutineId } : {}),
+        recordedAt,
       });
 
       setResult(response);
@@ -192,6 +204,16 @@ export function PhotoAnalyzerModal({
               Leitura (Livro)
             </button>
           </div>
+
+          {/* Pergunta explícita de data de referência ao anexar foto do treino */}
+          {mode === 'workout' && (
+            <WorkoutDateSelector
+              preset={datePreset}
+              customDate={customDate}
+              onChangePreset={setDatePreset}
+              onChangeCustomDate={setCustomDate}
+            />
+          )}
 
           {/* Inputs ocultos de câmera nativa e galeria */}
           <input

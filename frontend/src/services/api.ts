@@ -186,6 +186,7 @@ export const api = {
 
   savePreferences: (payload: {
     nomeAmigo?: string;
+    estiloAgente?: 'acolhedor' | 'pratico' | 'reflexivo';
     temaNoturno?: boolean;
     generosMusicais: string[];
     artistasPreferidos: string[];
@@ -600,9 +601,44 @@ export const api = {
     nodeId?: string;
     locationName?: string;
     routineId?: string;
+    recordedAt?: string;
   }): Promise<VisionAnalyzeResponse> {
     return request<VisionAnalyzeResponse>('/api/vision/analyze', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateUserProfile(payload: {
+    nome?: string;
+    dataNascimento?: string;
+    endereco?: string | null;
+    fotoPerfil?: string | null;
+  }): Promise<{ user: AuthUser }> {
+    return request<{ user: AuthUser }>('/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  changeAccountEmail(payload: {
+    senhaAtual: string;
+    novoEmail: string;
+    confirmarEmail: string;
+  }): Promise<{ token: string; user: AuthUser; message: string }> {
+    return request<{ token: string; user: AuthUser; message: string }>('/auth/account/email', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  changeAccountPassword(payload: {
+    senhaAtual: string;
+    novaSenha: string;
+    confirmarNovaSenha: string;
+  }): Promise<{ message: string }> {
+    return request<{ message: string }>('/auth/account/password', {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
   },

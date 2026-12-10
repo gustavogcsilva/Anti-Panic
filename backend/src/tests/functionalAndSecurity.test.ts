@@ -574,6 +574,68 @@ async function runSuite() {
       '  ✔ Popup de saída/chegada, edição sanitizada, confirmação persistente, importação de rota e fluxo natural da Bia validados.'
     );
 
+    // 8. Valida atualização segura de Perfil, Senha e E-mail (exigindo senha atual + bcrypt)
+    const updateProfRes = await requestJson(baseUrl, '/auth/profile', {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        nome: 'Ana Silva Atualizada',
+        endereco: 'Rua da Calma, 100 - Recife',
+      },
+    });
+    assert.strictEqual(updateProfRes.status, 200);
+    assert.strictEqual(updateProfRes.data.user.endereco, 'Rua da Calma, 100 - Recife');
+
+    const wrongPassChange = await requestJson(baseUrl, '/auth/account/password', {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        senhaAtual: 'SenhaErrada999!',
+        novaSenha: 'NovaSenhaForte123!',
+        confirmarNovaSenha: 'NovaSenhaForte123!',
+      },
+    });
+    assert.strictEqual(
+      wrongPassChange.status,
+      401,
+      'Troca de senha com senha atual errada deve retornar HTTP 401'
+    );
+
+    const okPassChange = await requestJson(baseUrl, '/auth/account/password', {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        senhaAtual: 'SenhaForte123!',
+        novaSenha: 'NovaSenhaForte123!',
+        confirmarNovaSenha: 'NovaSenhaForte123!',
+      },
+    });
+    assert.strictEqual(okPassChange.status, 200);
+
+    const wrongEmailChange = await requestJson(baseUrl, '/auth/account/email', {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        senhaAtual: 'SenhaErrada999!',
+        novoEmail: `novo.${userAEmail}`,
+        confirmarEmail: `novo.${userAEmail}`,
+      },
+    });
+    assert.strictEqual(wrongEmailChange.status, 401);
+
+    const okEmailChange = await requestJson(baseUrl, '/auth/account/email', {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        senhaAtual: 'NovaSenhaForte123!',
+        novoEmail: `novo.${userAEmail}`,
+        confirmarEmail: `novo.${userAEmail}`,
+      },
+    });
+    assert.strictEqual(okEmailChange.status, 200);
+    assert.strictEqual(okEmailChange.data.user.email, `novo.${userAEmail}`);
+    testEmails.push(`novo.${userAEmail}`);
+
     // =========================================================================
     // 2. TESTES DE VULNERABILIDADE E SEGURANÇA
     // =========================================================================

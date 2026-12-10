@@ -11,6 +11,7 @@ export interface TrustedContact {
 
 export interface UpsertPreferencesInput {
   nomeAmigo?: string;
+  estiloAgente?: 'acolhedor' | 'pratico' | 'reflexivo';
   temaNoturno?: boolean;
   generosMusicais: string[];
   artistasPreferidos: string[];
@@ -94,6 +95,7 @@ export class PreferencesService {
     if (!preferences) {
       return {
         nomeAmigo: 'Amigo',
+        estiloAgente: 'acolhedor',
         temaNoturno: false,
         generosMusicais: [],
         artistasPreferidos: [],
@@ -114,6 +116,7 @@ export class PreferencesService {
     return {
       id: preferences.id,
       nomeAmigo: preferences.nomeAmigo || 'Amigo',
+      estiloAgente: preferences.estiloAgente || 'acolhedor',
       temaNoturno: Boolean(preferences.temaNoturno),
       generosMusicais: preferences.generosMusicais,
       artistasPreferidos: preferences.artistasPreferidos,
@@ -178,6 +181,7 @@ export class PreferencesService {
       create: {
         userId,
         nomeAmigo,
+        estiloAgente: input.estiloAgente ?? 'acolhedor',
         temaNoturno: Boolean(input.temaNoturno),
         generosMusicais,
         artistasPreferidos,
@@ -188,6 +192,7 @@ export class PreferencesService {
       },
       update: {
         ...(input.nomeAmigo !== undefined ? { nomeAmigo } : {}),
+        ...(input.estiloAgente !== undefined ? { estiloAgente: input.estiloAgente } : {}),
         ...(input.temaNoturno !== undefined ? { temaNoturno: input.temaNoturno } : {}),
         generosMusicais,
         artistasPreferidos,
@@ -209,6 +214,7 @@ export class PreferencesService {
     return {
       id: saved.id,
       nomeAmigo: saved.nomeAmigo || 'Amigo',
+      estiloAgente: saved.estiloAgente || 'acolhedor',
       temaNoturno: Boolean(saved.temaNoturno),
       generosMusicais: saved.generosMusicais,
       artistasPreferidos: saved.artistasPreferidos,

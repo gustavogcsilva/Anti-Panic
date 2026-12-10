@@ -12,8 +12,15 @@ import {
 import { NeuralNetwork3D } from '../components/neural/NeuralNetwork3D';
 import { TimelineReviewPanel } from '../components/neural/TimelineReviewPanel';
 import { AuthProvider } from '../contexts/AuthContext';
+import { ThemeProvider } from '../contexts/ThemeContext';
 import { Landing } from '../pages/Landing';
 import { Login } from '../pages/Login';
+import { Preferences } from '../pages/Preferences';
+import { ReportsCenterPanel } from '../components/reports/ReportsCenterPanel';
+import {
+  resolveWorkoutReferenceIso,
+  WorkoutDateSelector,
+} from '../components/workout/WorkoutDateSelector';
 import { api } from '../services/api';
 import {
   clearReverseGeocodeCache,
@@ -705,5 +712,120 @@ describe('Selo Verde Verificado, Aba Treinos da Academia, Landing Treino GIF, Re
     fireEvent.click(screen.getByTestId('clear-location-data-button'));
     expect(onChangeLocations).toHaveBeenCalledWith([]);
     expect(onToggle).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('Menu Completo da Área Logada, 5 Subgrupos de Relatórios PDF e Data de Referência do Treino (Hoje vs Ontem)', () => {
+  it('renderiza as 6 seções do Menu Logado, orientação de Locais Base e exclusão de conversas em Segurança', async () => {
+    const clearSpy = vi.spyOn(api, 'clearChatHistory').mockResolvedValue({
+      deletedCount: 4,
+      message: 'Histórico apagado.',
+    });
+    const prefsSpy = vi.spyOn(api, 'getPreferences').mockResolvedValue({
+      preferences: {
+        nomeAmigo: 'Bia',
+        estiloAgente: 'acolhedor',
+        generosMusicais: ['lofi'],
+        artistasPreferidos: ['Ludovico Einaudi'],
+        modoAleatorio: false,
+        contatoEmergenciaNome: null,
+        contatoEmergenciaTelefone: null,
+        contatosConfianca: [],
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <ThemeProvider>
+            <Preferences />
+          </ThemeProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('logged-in-menu-page')).toBeTruthy();
+    expect(screen.getByTestId('base-locations-guidance').textContent).toContain(
+      'Cadastre sua Residência, Trabalho, Faculdade/Curso e Academia'
+    );
+
+    // Navega para Perfil
+    fireEvent.click(screen.getByTestId('menu-nav-perfil'));
+    expect(screen.getByTestId('section-perfil')).toBeTruthy();
+
+    // Navega para Configurações da Conta
+    fireEvent.click(screen.getByTestId('menu-nav-conta'));
+    expect(screen.getByTestId('update-email-button')).toBeTruthy();
+    expect(screen.getByTestId('update-password-button')).toBeTruthy();
+
+    // Navega para Segurança & Privacidade e testa apagar histórico da Bia
+    fireEvent.click(screen.getByTestId('menu-nav-seguranca'));
+    fireEvent.click(screen.getByTestId('security-clear-chat-button'));
+    await waitFor(() => {
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // Navega para Relatórios Gerados e valida todos os 5 subgrupos
+    fireEvent.click(screen.getByTestId('menu-nav-relatorios'));
+    expect(screen.getByTestId('report-subgroup-geral')).toBeTruthy();
+    expect(screen.getByTestId('report-subgroup-treinos')).toBeTruthy();
+    expect(screen.getByTestId('report-subgroup-neural')).toBeTruthy();
+    expect(screen.getByTestId('report-subgroup-diario')).toBeTruthy();
+    expect(screen.getByTestId('report-subgroup-mensal')).toBeTruthy();
+
+    clearSpy.mockRestore();
+    prefsSpy.mockRestore();
+  });
+
+  it('gera PDF dos subgrupos (ex.: Relatório de Treinos) com ícone do Respira', async () => {
+    const graphSpy = vi.spyOn(api, 'getNeuralGraph').mockResolvedValue({
+      nodes: [
+        {
+          id: 'w-1',
+          type: 'HABIT',
+          label: 'Treino Academia: Supino e Agachamento',
+          description: 'Treino forte.',
+          intensity: 8,
+          createdAt: '2026-12-09T18:00:00.000Z',
+          metadata: { status: 'confirmed', category: 'gym_workout' },
+        },
+      ],
+      edges: [],
+      meta: { totalNodes: 1, totalEdges: 0 },
+    });
+    const chatSpy = vi.spyOn(api, 'getChatReportData').mockRejectedValue(new Error('offline'));
+
+    render(<ReportsCenterPanel userName="Maria" friendName="Bia" />);
+    fireEvent.click(screen.getByTestId('download-report-treinos'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toContain('ícone oficial do Respira');
+    });
+
+    graphSpy.mockRestore();
+    chatSpy.mockRestore();
+  });
+
+  it('resolve corretamente a data de referência do treino: Hoje vs Ontem (1 dia antes) vs Outra data', () => {
+    const fixedNow = new Date('2026-12-10T15:00:00.000Z');
+    const todayIso = resolveWorkoutReferenceIso('today', undefined, fixedNow);
+    const yesterdayIso = resolveWorkoutReferenceIso('yesterday', undefined, fixedNow);
+    const customIso = resolveWorkoutReferenceIso('custom', '2026-12-05', fixedNow);
+
+    expect(todayIso.slice(0, 10)).toBe('2026-12-10');
+    expect(yesterdayIso.slice(0, 10)).toBe('2026-12-09');
+    expect(customIso.slice(0, 10)).toBe('2026-12-05');
+
+    const onPreset = vi.fn();
+    render(
+      <WorkoutDateSelector
+        preset="today"
+        customDate="2026-12-10"
+        onChangePreset={onPreset}
+        onChangeCustomDate={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId('workout-date-yesterday'));
+    expect(onPreset).toHaveBeenCalledWith('yesterday');
   });
 });

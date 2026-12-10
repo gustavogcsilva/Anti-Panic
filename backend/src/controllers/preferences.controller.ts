@@ -16,6 +16,7 @@ const trustedContactSchema = z.object({
 
 const upsertPreferencesSchema = z.object({
   nomeAmigo: z.string().trim().min(2, 'O nome do amigo deve ter pelo menos 2 caracteres.').max(60).optional(),
+  estiloAgente: z.enum(['acolhedor', 'pratico', 'reflexivo']).optional(),
   temaNoturno: z.boolean().optional(),
   generosMusicais: z.array(z.string().trim().min(1).max(60)).max(10).default([]),
   artistasPreferidos: z.array(z.string().trim().min(1).max(100)).max(10).default([]),

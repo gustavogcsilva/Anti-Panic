@@ -38,6 +38,42 @@ const resetPasswordSchema = z.object({
   novaSenha: z.string().min(6, 'A nova senha deve ter pelo menos 6 caracteres.').max(100),
 });
 
+const updateProfileSchema = z
+  .object({
+    nome: z.string().trim().min(2).max(120).optional(),
+    dataNascimento: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use o formato AAAA-MM-DD.')
+      .optional(),
+    endereco: z.string().trim().max(220).nullable().optional(),
+    fotoPerfil: z.string().max(420_000).nullable().optional(),
+  })
+  .strict();
+
+const changeEmailSchema = z
+  .object({
+    senhaAtual: z.string().min(1, 'Informe sua senha atual.'),
+    novoEmail: z.string().trim().email('Informe um novo e-mail válido.').max(255),
+    confirmarEmail: z.string().trim().email('Confirme o novo e-mail.').max(255),
+  })
+  .strict()
+  .refine((d) => d.novoEmail.toLowerCase() === d.confirmarEmail.toLowerCase(), {
+    message: 'Os e-mails informados não coincidem.',
+    path: ['confirmarEmail'],
+  });
+
+const changePasswordSchema = z
+  .object({
+    senhaAtual: z.string().min(1, 'Informe sua senha atual.'),
+    novaSenha: z.string().min(6, 'A nova senha deve ter pelo menos 6 caracteres.').max(100),
+    confirmarNovaSenha: z.string().min(6, 'Confirme a nova senha.').max(100),
+  })
+  .strict()
+  .refine((d) => d.novaSenha === d.confirmarNovaSenha, {
+    message: 'As novas senhas não coincidem.',
+    path: ['confirmarNovaSenha'],
+  });
+
 export class AuthController {
   public async getCaptcha(_req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
@@ -102,6 +138,56 @@ export class AuthController {
 
       res.status(200).json({
         message: 'Senha atualizada com sucesso! Agora você já pode fazer login.',
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async updateProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+      const parsed = updateProfileSchema.parse(req.body ?? {});
+      const user = await authService.updateProfile(req.user.id, parsed);
+      res.status(200).json({ user });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async changeEmail(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+      const parsed = changeEmailSchema.parse(req.body ?? {});
+      const result = await authService.changeEmail(req.user.id, {
+        senhaAtual: parsed.senhaAtual,
+        novoEmail: parsed.novoEmail,
+      });
+      res.status(200).json({
+        ...result,
+        message: 'E-mail atualizado com sucesso!',
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async changePassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('Usuário não autenticado.', 401);
+      }
+      const parsed = changePasswordSchema.parse(req.body ?? {});
+      await authService.changePassword(req.user.id, {
+        senhaAtual: parsed.senhaAtual,
+        novaSenha: parsed.novaSenha,
+      });
+      res.status(200).json({
+        message: 'Senha alterada com sucesso!',
       });
     } catch (error) {
       next(error);

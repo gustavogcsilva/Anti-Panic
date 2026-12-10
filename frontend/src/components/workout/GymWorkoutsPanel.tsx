@@ -23,6 +23,12 @@ import {
   toSafeDisplayText,
 } from '../neural/neuralGraphUtils';
 import { MuscleBodyMap, type MuscleGroupId } from './MuscleBodyMap';
+import {
+  formatLocalDateIso,
+  resolveWorkoutReferenceIso,
+  WorkoutDateSelector,
+  type WorkoutDatePreset,
+} from './WorkoutDateSelector';
 
 interface GymWorkoutsPanelProps {
   nodes: NeuralNode[];
@@ -35,6 +41,8 @@ export function GymWorkoutsPanel({
 }: GymWorkoutsPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [workoutNote, setWorkoutNote] = useState('');
+  const [datePreset, setDatePreset] = useState<WorkoutDatePreset>('today');
+  const [customDate, setCustomDate] = useState<string>(() => formatLocalDateIso(new Date()));
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [busyNodeId, setBusyNodeId] = useState<string | null>(null);
@@ -103,12 +111,14 @@ export function GymWorkoutsPanel({
     setFeedback(null);
     try {
       const summary = analyzeWorkoutInput({ text: workoutNote, fileName });
+      const recordedIso = resolveWorkoutReferenceIso(datePreset, customDate);
       const textPayload = `Treino na Academia (${summary.exercises.join(', ')}). Estimativa: ${summary.calorieRange}. ${summary.anxietyBenefit}`;
       await api.submitLocationCheckin({
         locationName: 'Academia',
         locationCategory: 'academia',
         triggerType: 'MANUAL',
         text: textPayload,
+        timestamp: recordedIso,
       });
       setWorkoutNote('');
       setSelectedFileName(null);
@@ -194,6 +204,14 @@ export function GymWorkoutsPanel({
           />
         </div>
       </div>
+
+      {/* Seletor de Data de Referência (Hoje vs. Ontem / 1 dia antes vs. Outra data) */}
+      <WorkoutDateSelector
+        preset={datePreset}
+        customDate={customDate}
+        onChangePreset={setDatePreset}
+        onChangeCustomDate={setCustomDate}
+      />
 
       {/* Registro rápido por texto + foto opcional */}
       <div className="flex flex-col gap-2 sm:flex-row">

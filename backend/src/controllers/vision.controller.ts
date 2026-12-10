@@ -19,6 +19,7 @@ const analyzeVisionSchema = z
     nodeId: z.string().uuid().optional(),
     locationName: z.string().trim().max(120).optional(),
     routineId: z.string().uuid().optional(),
+    recordedAt: z.string().datetime().optional(),
   })
   .strict();
 
