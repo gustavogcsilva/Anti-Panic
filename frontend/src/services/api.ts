@@ -88,11 +88,13 @@ export class ApiError extends Error {
   }
 }
 
+const REQUEST_TIMEOUT_MS = 55000;
+
 async function request<T>(
   path: string,
   options: RequestInit & { token?: string | null } = {}
 ): Promise<T> {
-  const { token, headers, ...rest } = options;
+  const { token, headers, signal: externalSignal, ...rest } = options;
   const authToken = token ?? window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
 
   activeRequestsCount += 1;
@@ -102,9 +104,26 @@ async function request<T>(
     }
   }, 2500);
 
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  const timeoutTimer = window.setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, REQUEST_TIMEOUT_MS);
+
+  const onExternalAbort = () => timeoutController.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      timeoutController.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, {
       ...rest,
+      signal: timeoutController.signal,
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
@@ -117,7 +136,7 @@ async function request<T>(
 
     if (!response.ok) {
       throw new ApiError(
-        data?.message || 'Não foi possível completar a solicitação.',
+        data?.message || `Erro HTTP ${response.status} ao comunicar com o servidor.`,
         response.status,
         data?.errors
       );
@@ -128,13 +147,23 @@ async function request<T>(
     if (error instanceof ApiError) {
       throw error;
     }
-    // Tratamento de falha de rede/cold start sem quebrar a UX offline
+    if (timedOut) {
+      throw new ApiError(
+        'Tempo limite esgotado (55s) aguardando resposta do servidor. Toque em "Tentar novamente".',
+        408
+      );
+    }
+    // Tratamento de falha real de rede/CORS sem mascarar indefinidamente
     throw new ApiError(
-      'O servidor de apoio está despertando ou temporariamente indisponível. Fique tranquilo: seu refúgio offline está 100% ativo.',
+      'Falha de rede ou CORS ao conectar com o servidor. Verifique sua conexão e tente novamente.',
       0
     );
   } finally {
     window.clearTimeout(coldStartTimer);
+    window.clearTimeout(timeoutTimer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
     activeRequestsCount = Math.max(0, activeRequestsCount - 1);
     if (activeRequestsCount === 0) {
       setColdStartingState(false);

@@ -1,7 +1,23 @@
 import { CheckCircle2, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { api } from '../../services/api';
+import { API_BASE_URL, ApiError, api } from '../../services/api';
 import type { CaptchaChallenge } from '../../types';
+
+function formatConnectionError(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.status === 408) {
+      return 'Tempo limite esgotado aguardando o servidor (timeout). Toque em "Tentar novamente".';
+    }
+    if (err.status === 502 || err.status === 503 || err.status === 504) {
+      return `Servidor temporariamente indisponível (HTTP ${err.status}). Pode estar iniciando na Render — toque em "Tentar novamente".`;
+    }
+    if (err.status >= 400) {
+      return `Erro HTTP ${err.status}: ${err.message}`;
+    }
+    return `Falha de rede ou CORS ao conectar com o servidor (${API_BASE_URL}). Verifique sua internet e toque em "Tentar novamente".`;
+  }
+  return 'Falha inesperada ao conectar com o servidor. Toque em "Tentar novamente".';
+}
 
 interface HumanVerificationProps {
   /** Dispara sempre que o token assinado válido fica pronto ou volta a ficar inválido */
@@ -137,11 +153,9 @@ export function HumanVerification({
             window.setTimeout(() => inputRef.current?.focus(), 30);
             return;
           }
-        } catch {
+        } catch (err) {
           setIsConfirming(false);
-          setErrorMessage(
-            'O servidor está iniciando. Aguarde alguns segundos e clique em Confirmar novamente.'
-          );
+          setErrorMessage(formatConnectionError(err));
           return;
         }
       }
@@ -263,9 +277,20 @@ export function HumanVerification({
       )}
 
       {errorMessage && (
-        <p role="alert" className="mt-2.5 text-xs font-medium text-rose-300">
-          {errorMessage}
-        </p>
+        <div
+          role="alert"
+          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/30 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-200"
+        >
+          <span className="flex-1">{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => void loadChallenge(true)}
+            className="inline-flex items-center gap-1 rounded-lg bg-rose-500/25 px-2.5 py-1 text-[11px] font-bold text-rose-100 transition hover:bg-rose-500/40"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Tentar novamente
+          </button>
+        </div>
       )}
     </div>
   );

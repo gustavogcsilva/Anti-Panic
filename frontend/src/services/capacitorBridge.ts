@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import type { jsPDF } from 'jspdf';
 
-export const DEFAULT_RENDER_API_URL = 'https://respira-backend.onrender.com';
+export const DEFAULT_RENDER_API_URL = 'https://anti-panic.onrender.com';
 
 export function isNativeCapacitorApp(): boolean {
   try {

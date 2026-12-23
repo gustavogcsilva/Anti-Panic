@@ -5,8 +5,8 @@ import { DEFAULT_RENDER_API_URL, resolveApiBaseUrl } from '../services/capacitor
 describe('Capacitor Bridge & API Base URL', () => {
   it('usa VITE_API_URL configurada para produção na Web e no Android', () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(false);
-    expect(resolveApiBaseUrl('https://respira-backend.onrender.com/')).toBe(
-      'https://respira-backend.onrender.com'
+    expect(resolveApiBaseUrl('https://anti-panic.onrender.com/')).toBe(
+      'https://anti-panic.onrender.com'
     );
   });
 

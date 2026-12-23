@@ -34,7 +34,7 @@ jobs:
       - name: 4. Instalar dependências e compilar frontend (Vite)
         working-directory: frontend
         env:
-          VITE_API_URL: ${{ secrets.VITE_API_URL || vars.VITE_API_URL || 'https://respira-backend.onrender.com' }}
+          VITE_API_URL: ${{ secrets.VITE_API_URL || vars.VITE_API_URL || 'https://anti-panic.onrender.com' }}
         run: |
           npm ci
           npm run build
