@@ -33,8 +33,9 @@ import type {
   VisionMode,
 } from '../types';
 
-export const API_BASE_URL =
-  import.meta.env.VITE_API_URL?.replace(/\/$/, '') || 'http://localhost:3333';
+import { resolveApiBaseUrl } from './capacitorBridge';
+
+export const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_URL);
 
 export const AUTH_TOKEN_STORAGE_KEY = 'respira_auth_token';
 

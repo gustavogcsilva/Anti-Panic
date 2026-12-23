@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { MUSCLE_LABELS_PT } from '../components/vision/MuscleBodyMap';
 import type { ChatReportData, NeuralNode, VisionAnalysisPayload } from '../types';
+import { saveOrSharePdfDocument } from './capacitorBridge';
 
 type RgbColor = [number, number, number];
 
@@ -746,7 +747,7 @@ export function generateAndDownloadChatReportPdf(
 
   const fileDate = report.generatedAt.slice(0, 10);
   const fileName = `relatorio-respira-${fileDate}.pdf`;
-  doc.save(fileName);
+  saveOrSharePdfDocument(doc, fileName);
   return fileName;
 }
 
@@ -1008,6 +1009,6 @@ export function generateScopedReportPdf(input: ScopedPdfReportInput): string {
 
   const fileDate = generatedIso.slice(0, 10);
   const fileName = `relatorio-respira-${input.scope}-${fileDate}.pdf`;
-  doc.save(fileName);
+  saveOrSharePdfDocument(doc, fileName);
   return fileName;
 }

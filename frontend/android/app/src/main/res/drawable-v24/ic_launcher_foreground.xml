@@ -1,0 +1,89 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Fundo azul/índigo suave dentro da zona segura -->
+    <path
+        android:fillColor="#1E3A8A"
+        android:fillAlpha="0.35"
+        android:pathData="M54,18 A36,36 0 1,1 53.99,18 Z" />
+
+    <!-- Conexões da Rede Neural -->
+    <path
+        android:pathData="M34,40 C40,36 45,35 53,34"
+        android:strokeWidth="2.0"
+        android:strokeColor="#7DD3FC"
+        android:strokeAlpha="0.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M53,34 C60,36 65,39 70,43"
+        android:strokeWidth="2.0"
+        android:strokeColor="#7DD3FC"
+        android:strokeAlpha="0.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M34,40 C38,51 42,58 48,68"
+        android:strokeWidth="2.0"
+        android:strokeColor="#7DD3FC"
+        android:strokeAlpha="0.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M53,34 C52,47 50,57 48,68"
+        android:strokeWidth="2.0"
+        android:strokeColor="#7DD3FC"
+        android:strokeAlpha="0.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M70,43 C65,55 57,63 48,68"
+        android:strokeWidth="2.0"
+        android:strokeColor="#7DD3FC"
+        android:strokeAlpha="0.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M48,68 C57,69 65,67 72,63"
+        android:strokeWidth="2.0"
+        android:strokeColor="#7DD3FC"
+        android:strokeAlpha="0.6"
+        android:strokeLineCap="round" />
+
+    <!-- Fluxo contínuo de ar / sopro -->
+    <path
+        android:pathData="M24,56 C34,43 45,43 54,53 C62,62 72,62 81,49"
+        android:strokeWidth="4.0"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M29,65 C39,55 48,56 57,63 C65,68 73,67 79,59"
+        android:strokeWidth="2.6"
+        android:strokeColor="#2DD4BF"
+        android:strokeAlpha="0.88"
+        android:strokeLineCap="round" />
+
+    <!-- Nós luminosos da Rede Neural -->
+    <path
+        android:fillColor="#38BDF8"
+        android:strokeColor="#E0F2FE"
+        android:strokeWidth="1.5"
+        android:pathData="M34,35.5 A4.5,4.5 0 1,1 33.99,35.5 Z" />
+    <path
+        android:fillColor="#7DD3FC"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:pathData="M53,28.8 A5.2,5.2 0 1,1 52.99,28.8 Z" />
+    <path
+        android:fillColor="#2DD4BF"
+        android:strokeColor="#ECFDF5"
+        android:strokeWidth="1.5"
+        android:pathData="M70,38.2 A4.8,4.8 0 1,1 69.99,38.2 Z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:strokeColor="#E0F2FE"
+        android:strokeWidth="1.4"
+        android:pathData="M48,63.7 A4.3,4.3 0 1,1 47.99,63.7 Z" />
+    <path
+        android:fillColor="#5EEAD4"
+        android:strokeColor="#F0FDFA"
+        android:strokeWidth="1.2"
+        android:pathData="M72,59.3 A3.7,3.7 0 1,1 71.99,59.3 Z" />
+</vector>
